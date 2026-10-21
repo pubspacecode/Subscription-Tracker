@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 import '../presentation/animations/smooth_transitions.dart';
 
@@ -15,7 +14,7 @@ class AppTheme {
     ),
     pageTransitionsTheme: AppTransitions.pageTransitionsTheme,
     scaffoldBackgroundColor: const Color(0xFF121212),
-    textTheme: GoogleFonts.interTextTheme(ThemeData.dark().textTheme),
+    textTheme: ThemeData.dark().textTheme,
     appBarTheme: const AppBarTheme(
       backgroundColor: Colors.transparent,
       elevation: 0,
@@ -35,19 +34,19 @@ class AppTheme {
       ),
     ),
   );
-  static TextStyle get subscriptionRowTitle => GoogleFonts.inter(
+  static TextStyle get subscriptionRowTitle => const TextStyle(
     fontSize: 15,
     fontWeight: FontWeight.w600,
     color: Colors.white,
   );
 
-  static TextStyle get subscriptionRowSubtitle => GoogleFonts.inter(
+  static TextStyle get subscriptionRowSubtitle => TextStyle(
     fontSize: 12,
     fontWeight: FontWeight.w400,
     color: Colors.grey[400],
   );
 
-  static TextStyle get subscriptionRowAmount => GoogleFonts.inter(
+  static TextStyle get subscriptionRowAmount => const TextStyle(
     fontSize: 15,
     fontWeight: FontWeight.w600,
     color: Colors.white,

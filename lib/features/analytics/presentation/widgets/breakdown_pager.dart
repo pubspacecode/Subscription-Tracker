@@ -69,16 +69,25 @@ class _BreakdownPagerState extends State<BreakdownPager> {
         ),
         const SizedBox(height: 14),
 
-        // PageView
-        SizedBox(
-          height: 380,
-          child: PageView(
-            controller: _controller,
-            onPageChanged: (i) => setState(() => _currentPage = i),
-            children: [
-              CategoryBreakdown(subscriptions: widget.subscriptions),
-              ListBreakdown(subscriptions: widget.subscriptions),
-            ],
+        // Dynamic Height View container
+        GestureDetector(
+          onHorizontalDragEnd: (details) {
+            if (details.primaryVelocity! > 0) {
+              // Swiped Right
+              if (_currentPage > 0) setState(() => _currentPage--);
+            } else if (details.primaryVelocity! < 0) {
+              // Swiped Left
+              if (_currentPage < _titles.length - 1) setState(() => _currentPage++);
+            }
+          },
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 300),
+            transitionBuilder: (Widget child, Animation<double> animation) {
+              return FadeTransition(opacity: animation, child: child);
+            },
+            child: _currentPage == 0
+                ? CategoryBreakdown(key: const ValueKey('CategoryBreakdown'), subscriptions: widget.subscriptions)
+                : ListBreakdown(key: const ValueKey('ListBreakdown'), subscriptions: widget.subscriptions),
           ),
         ),
         const SizedBox(height: 12),

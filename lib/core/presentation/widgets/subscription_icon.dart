@@ -1,3 +1,4 @@
+import 'package:subscription_tracker/core/presentation/app_icons.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 
@@ -43,7 +44,7 @@ class SubscriptionIcon extends StatelessWidget {
         ),
         alignment: Alignment.center,
         child: Icon(
-          IconData(iconCodePoint!, fontFamily: 'MaterialIcons'),
+          AppIcons.fromCodePoint(iconCodePoint!),
           color: Colors.white,
           size: size * 0.5,
         ),

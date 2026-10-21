@@ -1,3 +1,4 @@
+import '../../../core/scheduling/recurrence.dart';
 import 'package:hive/hive.dart';
 import 'package:uuid/uuid.dart';
 import 'price_record.dart';
@@ -91,7 +92,11 @@ class Subscription extends HiveObject {
   @HiveField(25)
   List<PriceRecord>? priceHistory;
 
+  @HiveField(26)
+  DateTime? priceEffectiveFrom;
+
   Subscription({
+    this.priceEffectiveFrom,
     required this.id,
     required this.name,
     required this.amount,
@@ -169,66 +174,110 @@ class Subscription extends HiveObject {
       priceHistory: priceHistory,
     );
   }
+
+  /// Whether this subscription renews on [date].  [nextRenewalDate] is the
+  /// first known occurrence; subsequent occurrences follow the configured
+  /// recurrence without mutating the stored subscription.
+  ///
+  /// Keeping this calculation on the model lets calendar, analytics and other
+  /// views agree on what a renewal means. Month and year recurrences clamp a
+  /// 29th–31st to the last valid day of shorter months.
+  bool renewsOn(DateTime date) {
+    final candidate = nextRenewalOnOrAfter(date);
+    return candidate == Recurrence.day(date);
+  }
+
+  DateTime nextRenewalOnOrAfter(DateTime date) => Recurrence.occurrence(
+    nextRenewalDate,
+    recurrencePeriod,
+    recurrenceFrequency,
+    Recurrence.indexOnOrAfter(
+      nextRenewalDate,
+      date,
+      recurrencePeriod,
+      recurrenceFrequency,
+    ),
+  );
+
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'name': name,
-        'amount': amount,
-        'currency': currency,
-        'billingCycle': billingCycle.index,
-        'nextRenewalDate': nextRenewalDate.toIso8601String(),
-        'category': category,
-        'isActive': isActive,
-        'notes': notes,
-        'reminderEnabled': reminderEnabled,
-        'createdAt': createdAt.toIso8601String(),
-        'url': url,
-        'paymentMethod': paymentMethod,
-        'isFreeTrial': isFreeTrial,
-        'listName': listName,
-        'iconCodePoint': iconCodePoint,
-        'colorValue': colorValue,
-        'imagePath': imagePath,
-        'isDeleted': isDeleted,
-        'recurrenceFrequency': recurrenceFrequency,
-        'recurrencePeriod': recurrencePeriod,
-        'startDate': startDate?.toIso8601String(),
-        'usageNotificationFrequency': usageNotificationFrequency,
-        'renewalReminderDays': renewalReminderDays,
-        'priceHistory': priceHistory
-            ?.map((p) => {'amount': p.amount, 'effectiveFrom': p.effectiveFrom.toIso8601String()})
-            .toList(),
-      };
+    'id': id,
+    'name': name,
+    'amount': amount,
+    'currency': currency,
+    'billingCycle': billingCycle.index,
+    'nextRenewalDate': nextRenewalDate.toIso8601String(),
+    'category': category,
+    'isActive': isActive,
+    'notes': notes,
+    'reminderEnabled': reminderEnabled,
+    'createdAt': createdAt.toIso8601String(),
+    'url': url,
+    'paymentMethod': paymentMethod,
+    'isFreeTrial': isFreeTrial,
+    'listName': listName,
+    'iconCodePoint': iconCodePoint,
+    'colorValue': colorValue,
+    'imagePath': imagePath,
+    'isDeleted': isDeleted,
+    'recurrenceFrequency': recurrenceFrequency,
+    'recurrencePeriod': recurrencePeriod,
+    'startDate': startDate?.toIso8601String(),
+    'usageNotificationFrequency': usageNotificationFrequency,
+    'renewalReminderDays': renewalReminderDays,
+    'priceEffectiveFrom': priceEffectiveFrom?.toIso8601String(),
+    'priceHistory': priceHistory
+        ?.map(
+          (p) => {
+            'amount': p.amount,
+            'effectiveFrom': p.effectiveFrom.toIso8601String(),
+          },
+        )
+        .toList(),
+  };
 
   factory Subscription.fromJson(Map<String, dynamic> j) => Subscription(
-        id: j['id'] as String,
-        name: j['name'] as String,
-        amount: (j['amount'] as num).toDouble(),
-        currency: j['currency'] as String,
-        billingCycle: BillingCycle.values[j['billingCycle'] as int],
-        nextRenewalDate: DateTime.parse(j['nextRenewalDate'] as String),
-        category: j['category'] as String,
-        isActive: j['isActive'] as bool? ?? true,
-        notes: j['notes'] as String?,
-        reminderEnabled: j['reminderEnabled'] as bool? ?? true,
-        createdAt: DateTime.parse(j['createdAt'] as String),
-        url: j['url'] as String?,
-        paymentMethod: j['paymentMethod'] as String?,
-        isFreeTrial: j['isFreeTrial'] as bool? ?? false,
-        listName: j['listName'] as String?,
-        iconCodePoint: j['iconCodePoint'] as int?,
-        colorValue: j['colorValue'] as int?,
-        imagePath: j['imagePath'] as String?,
-        isDeleted: j['isDeleted'] as bool? ?? false,
-        recurrenceFrequency: j['recurrenceFrequency'] as int? ?? 1,
-        recurrencePeriod: j['recurrencePeriod'] as String? ?? 'Month',
-        startDate: j['startDate'] != null ? DateTime.parse(j['startDate'] as String) : null,
-        usageNotificationFrequency: j['usageNotificationFrequency'] as String?,
-        renewalReminderDays: j['renewalReminderDays'] as int? ?? 1,
-        priceHistory: (j['priceHistory'] as List<dynamic>?)
-            ?.map((p) => PriceRecord(
-                  amount: (p['amount'] as num).toDouble(),
-                  effectiveFrom: DateTime.parse(p['effectiveFrom'] as String),
-                ))
-            .toList(),
-      );
+    priceEffectiveFrom: j['priceEffectiveFrom'] == null
+        ? null
+        : DateTime.parse(j['priceEffectiveFrom'] as String),
+    id: j['id'] as String,
+    name: j['name'] as String,
+    amount: (j['amount'] as num).toDouble(),
+    currency: j['currency'] as String,
+    billingCycle: BillingCycle.values[j['billingCycle'] as int],
+    nextRenewalDate: DateTime.parse(j['nextRenewalDate'] as String),
+    category: j['category'] as String,
+    isActive: j['isActive'] as bool? ?? true,
+    notes: j['notes'] as String?,
+    reminderEnabled: j['reminderEnabled'] as bool? ?? true,
+    createdAt: DateTime.parse(j['createdAt'] as String),
+    url: j['url'] as String?,
+    paymentMethod: j['paymentMethod'] as String?,
+    isFreeTrial: j['isFreeTrial'] as bool? ?? false,
+    listName: j['listName'] as String?,
+    iconCodePoint: j['iconCodePoint'] as int?,
+    colorValue: j['colorValue'] as int?,
+    imagePath: j['imagePath'] as String?,
+    isDeleted: j['isDeleted'] as bool? ?? false,
+    recurrenceFrequency: j['recurrenceFrequency'] as int? ?? 1,
+    recurrencePeriod:
+        j['recurrencePeriod'] as String? ??
+        (j['billingCycle'] == 0
+            ? 'Week'
+            : j['billingCycle'] == 2
+            ? 'Year'
+            : 'Month'),
+    startDate: j['startDate'] != null
+        ? DateTime.parse(j['startDate'] as String)
+        : null,
+    usageNotificationFrequency: j['usageNotificationFrequency'] as String?,
+    renewalReminderDays: j['renewalReminderDays'] as int? ?? 1,
+    priceHistory: (j['priceHistory'] as List<dynamic>?)
+        ?.map(
+          (p) => PriceRecord(
+            amount: (p['amount'] as num).toDouble(),
+            effectiveFrom: DateTime.parse(p['effectiveFrom'] as String),
+          ),
+        )
+        .toList(),
+  );
 }

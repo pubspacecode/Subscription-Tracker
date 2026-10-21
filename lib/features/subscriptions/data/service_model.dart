@@ -1,3 +1,4 @@
+import 'package:subscription_tracker/core/presentation/app_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:hive/hive.dart';
 
@@ -25,5 +26,5 @@ class ServiceModel extends HiveObject {
   });
 
   Color get color => Color(colorValue);
-  IconData get icon => IconData(iconCodePoint, fontFamily: 'MaterialIcons');
+  IconData get icon => AppIcons.fromCodePoint(iconCodePoint);
 }

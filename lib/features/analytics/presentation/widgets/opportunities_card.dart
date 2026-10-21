@@ -77,17 +77,14 @@ class _OpportunitiesCardState extends State<OpportunitiesCard> {
         subs.where((s) => s.billingCycle == BillingCycle.monthly).toList();
     for (var sub in monthlySubs) {
       if (sub.amount > 10) {
-        final yearlyEst = sub.amount * 10;
-        final currentYearly = sub.amount * 12;
-        final saving = currentYearly - yearlyEst;
         items.add(_OpportunityItem(
           icon: Icons.calendar_today_rounded,
           color: Colors.green,
           title: 'Switch ${sub.name} to Yearly',
           description:
-              'Paying monthly costs ${NumberFormat.simpleCurrency().format(currentYearly)}/yr.',
+              'Review the yearly plan for ${sub.name}. It could benefit you with lower overall costs.',
           badge:
-              'Save ~${NumberFormat.simpleCurrency().format(saving)}/yr',
+              'Review yearly plan',
         ));
       }
     }

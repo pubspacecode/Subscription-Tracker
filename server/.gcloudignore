@@ -1,0 +1,6 @@
+.gcloudignore
+node_modules/
+.env*
+secrets/
+*.p8
+*credentials*.json

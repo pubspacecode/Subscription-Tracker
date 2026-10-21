@@ -1,3 +1,4 @@
+import '../../core/scheduling/recurrence.dart';
 import 'package:flutter/material.dart';
 import '../subscriptions/data/subscription_model.dart';
 import 'data/spend_history_service.dart';
@@ -8,6 +9,40 @@ class AnalyticsEngine {
   final List<Subscription> subscriptions;
 
   AnalyticsEngine(this.subscriptions);
+
+  /// Project whole calendar months from an arbitrary old renewal anchor.
+  static Map<int, double> projectedMonths(
+    List<Subscription> subscriptions,
+    DateTime now,
+    int months,
+  ) {
+    final result = <int, double>{for (var i = 0; i < months; i++) i: 0};
+    if (months < 1 || months > 24) {
+      throw RangeError.range(months, 1, 24, 'months');
+    }
+    final start = DateTime(now.year, now.month, 1);
+    final end = DateTime(now.year, now.month + months, 1);
+    for (final s in subscriptions.where((s) => s.isActive && !s.isDeleted)) {
+      var index = Recurrence.indexOnOrAfter(
+        s.nextRenewalDate,
+        start,
+        s.recurrencePeriod,
+        s.recurrenceFrequency,
+      );
+      while (true) {
+        final d = Recurrence.occurrence(
+          s.nextRenewalDate,
+          s.recurrencePeriod,
+          s.recurrenceFrequency,
+          index++,
+        );
+        if (!d.isBefore(end)) break;
+        final month = (d.year - now.year) * 12 + d.month - now.month;
+        result[month] = (result[month] ?? 0) + s.amount;
+      }
+    }
+    return result;
+  }
 
   // ─── Monthly cost helper ────────────────────────────────────────────────────
 
@@ -35,7 +70,6 @@ class AnalyticsEngine {
             annual = sub.amount;
             break;
           case BillingCycle.monthly:
-          default:
             annual = sub.amount * 12;
         }
     }
@@ -53,13 +87,20 @@ class AnalyticsEngine {
 
   List<Subscription> renewalsInNextDays(int days) {
     final now = DateTime.now();
-    final cutoff = now.add(Duration(days: days));
+    final today = DateTime(now.year, now.month, now.day);
+    final cutoff = today.add(Duration(days: days));
     return subscriptions
-        .where((s) =>
-            !s.nextRenewalDate.isBefore(DateTime(now.year, now.month, now.day)) &&
-            s.nextRenewalDate.isBefore(cutoff))
+        .where(
+          (s) =>
+              !s.nextRenewalOnOrAfter(today).isBefore(today) &&
+              s.nextRenewalOnOrAfter(today).isBefore(cutoff),
+        )
         .toList()
-      ..sort((a, b) => a.nextRenewalDate.compareTo(b.nextRenewalDate));
+      ..sort(
+        (a, b) => a
+            .nextRenewalOnOrAfter(today)
+            .compareTo(b.nextRenewalOnOrAfter(today)),
+      );
   }
 
   double renewalsTotalInNextDays(int days) =>
@@ -78,8 +119,7 @@ class AnalyticsEngine {
   /// falls back to approximation (exclude subs added this month) otherwise.
   double get momChangePercent {
     final now = DateTime.now();
-    final thisKey =
-        '${now.year}-${now.month.toString().padLeft(2, '0')}';
+    final thisKey = '${now.year}-${now.month.toString().padLeft(2, '0')}';
     final prevMonth = DateTime(now.year, now.month - 1);
     final prevKey =
         '${prevMonth.year}-${prevMonth.month.toString().padLeft(2, '0')}';
@@ -97,8 +137,10 @@ class AnalyticsEngine {
         .where((s) => s.createdAt.isBefore(startOfThisMonth))
         .toList();
     if (previousSubs.isEmpty) return 0;
-    final previousMonthly =
-        previousSubs.fold(0.0, (sum, s) => sum + monthlyOf(s));
+    final previousMonthly = previousSubs.fold(
+      0.0,
+      (sum, s) => sum + monthlyOf(s),
+    );
     if (previousMonthly == 0) return 0;
     return ((monthlyTotal - previousMonthly) / previousMonthly) * 100;
   }
@@ -125,9 +167,7 @@ class AnalyticsEngine {
   String? get dominantCategory {
     if (subscriptions.isEmpty) return null;
     final totals = categoryMonthlyTotals;
-    return totals.entries
-        .reduce((a, b) => a.value > b.value ? a : b)
-        .key;
+    return totals.entries.reduce((a, b) => a.value > b.value ? a : b).key;
   }
 
   double dominantCategoryPercent() {
@@ -149,26 +189,29 @@ class AnalyticsEngine {
 
     for (int i = 0; i < upcoming.length; i++) {
       if (used.contains(upcoming[i].id)) continue;
-      final anchor = upcoming[i].nextRenewalDate;
+      final today = DateTime.now();
+      final anchor = upcoming[i].nextRenewalOnOrAfter(today);
       final window = upcoming
-          .where((s) =>
-              !used.contains(s.id) &&
-              s.nextRenewalDate
-                  .difference(anchor)
-                  .inDays
-                  .abs() <= 7)
+          .where(
+            (s) =>
+                !used.contains(s.id) &&
+                s.nextRenewalOnOrAfter(today).difference(anchor).inDays.abs() <=
+                    7,
+          )
           .toList();
       if (window.length >= 2) {
         for (final s in window) {
           used.add(s.id);
         }
-        clusters.add(RenewalCluster(
-          subscriptions: window,
-          windowStart: window.first.nextRenewalDate,
-          windowEnd: window.last.nextRenewalDate,
-          totalCost: window.fold(0.0, (sum, s) => sum + s.amount),
-          isHeavy: window.length >= 3,
-        ));
+        clusters.add(
+          RenewalCluster(
+            subscriptions: window,
+            windowStart: window.first.nextRenewalOnOrAfter(today),
+            windowEnd: window.last.nextRenewalOnOrAfter(today),
+            totalCost: window.fold(0.0, (sum, s) => sum + s.amount),
+            isHeavy: window.length >= 3,
+          ),
+        );
       }
     }
     return clusters;
@@ -182,43 +225,37 @@ class AnalyticsEngine {
       final start = s.startDate ?? s.createdAt;
       final months = (now.year - start.year) * 12 + now.month - start.month;
 
-      // Weighted lifetime spend: use price history if available
-      double lifetimeSpend;
-      final history = s.priceHistory;
-      if (history != null && history.isNotEmpty) {
-        // Sort history oldest→newest
-        final sorted = [...history]..sort(
-            (a, b) => a.effectiveFrom.compareTo(b.effectiveFrom));
-        lifetimeSpend = 0;
-        for (int i = 0; i < sorted.length; i++) {
-          final from = sorted[i].effectiveFrom;
-          final to = i + 1 < sorted.length
-              ? sorted[i + 1].effectiveFrom
-              : now;
-          final periodMonths =
-              (to.year - from.year) * 12 + to.month - from.month;
-          // Compute monthly rate for this price point
-          final tempSub = s;
-          final rate = monthlyOf(tempSub); // current rate as base
-          // Use the historical amount directly as monthly proxy
-          lifetimeSpend += sorted[i].amount * periodMonths.clamp(0, 9999);
-        }
-        // Add current price for remaining months
-        final lastChange = sorted.last.effectiveFrom;
-        final remainingMonths =
-            (now.year - lastChange.year) * 12 + now.month - lastChange.month;
-        lifetimeSpend += monthlyOf(s) * remainingMonths.clamp(0, 9999);
-      } else {
-        lifetimeSpend = monthlyOf(s) * months;
-      }
+      final lifetimeSpend = estimatedLifetimeSpend(s, now);
 
       return SubscriptionAge(
         subscription: s,
         monthsActive: months.clamp(0, 9999),
         lifetimeSpend: lifetimeSpend,
       );
-    }).toList()
-      ..sort((a, b) => b.monthsActive.compareTo(a.monthsActive));
+    }).toList()..sort((a, b) => b.monthsActive.compareTo(a.monthsActive));
+  }
+
+  static double estimatedLifetimeSpend(Subscription s, DateTime now) {
+    double monthsBetween(DateTime from, DateTime to) =>
+        ((to.year - from.year) * 12 +
+                to.month -
+                from.month +
+                (to.day - from.day) / 30.4375)
+            .clamp(0, 9999)
+            .toDouble();
+    final currentFrom = s.priceEffectiveFrom ?? s.startDate ?? s.createdAt;
+    var total = monthlyOf(s) * monthsBetween(currentFrom, now);
+    final history = [...?s.priceHistory]
+      ..sort((a, b) => a.effectiveFrom.compareTo(b.effectiveFrom));
+    for (var i = 0; i < history.length; i++) {
+      var end = i + 1 < history.length
+          ? history[i + 1].effectiveFrom
+          : currentFrom;
+      if (end.isAfter(now)) end = now;
+      final old = Subscription.fromJson(s.toJson())..amount = history[i].amount;
+      total += monthlyOf(old) * monthsBetween(history[i].effectiveFrom, end);
+    }
+    return total;
   }
 
   // ─── Health score ─────────────────────────────────────────────────────────────
@@ -274,52 +311,62 @@ class AnalyticsEngine {
 
     if (mom.abs() > 5) {
       final up = mom > 0;
-      signals.add(SmartSignal(
-        icon: up ? '📈' : '📉',
-        title: up
-            ? 'Spending up ${mom.toStringAsFixed(0)}% this month'
-            : 'Spending down ${mom.abs().toStringAsFixed(0)}% this month',
-        subtitle: up
-            ? 'New subscriptions added this month increased your total.'
-            : 'You removed subscriptions — great work!',
-        type: up ? SignalType.warning : SignalType.positive,
-      ));
+      signals.add(
+        SmartSignal(
+          icon: up ? '📈' : '📉',
+          title: up
+              ? 'Spending up ${mom.toStringAsFixed(0)}% this month'
+              : 'Spending down ${mom.abs().toStringAsFixed(0)}% this month',
+          subtitle: up
+              ? 'New subscriptions added this month increased your total.'
+              : 'You removed subscriptions — great work!',
+          type: up ? SignalType.warning : SignalType.positive,
+        ),
+      );
     }
 
     if (trend == TrendLabel.stable) {
-      signals.add(const SmartSignal(
-        icon: '✅',
-        title: 'Stable spending pattern',
-        subtitle: 'Your subscription costs have been consistent.',
-        type: SignalType.positive,
-      ));
+      signals.add(
+        const SmartSignal(
+          icon: '✅',
+          title: 'Stable spending pattern',
+          subtitle: 'Your subscription costs have been consistent.',
+          type: SignalType.positive,
+        ),
+      );
     }
 
     if (next7.length >= 3) {
-      signals.add(SmartSignal(
-        icon: '📅',
-        title: '${next7.length} renewals due this week',
-        subtitle: 'Multiple charges coming up — plan ahead.',
-        type: SignalType.warning,
-      ));
+      signals.add(
+        SmartSignal(
+          icon: '📅',
+          title: '${next7.length} renewals due this week',
+          subtitle: 'Multiple charges coming up — plan ahead.',
+          type: SignalType.warning,
+        ),
+      );
     }
 
     if (clusters.any((c) => c.isHeavy)) {
-      signals.add(const SmartSignal(
-        icon: '⚡',
-        title: 'Heavy renewal week detected',
-        subtitle: '3 or more subscriptions renew within a 7-day window.',
-        type: SignalType.alert,
-      ));
+      signals.add(
+        const SmartSignal(
+          icon: '⚡',
+          title: 'Heavy renewal week detected',
+          subtitle: '3 or more subscriptions renew within a 7-day window.',
+          type: SignalType.alert,
+        ),
+      );
     }
 
     if (domPct > 40 && domCat != null) {
-      signals.add(SmartSignal(
-        icon: '🎯',
-        title: '$domCat takes ${domPct.toStringAsFixed(0)}% of spending',
-        subtitle: 'One category dominates your subscription budget.',
-        type: SignalType.info,
-      ));
+      signals.add(
+        SmartSignal(
+          icon: '🎯',
+          title: '$domCat takes ${domPct.toStringAsFixed(0)}% of spending',
+          subtitle: 'One category dominates your subscription budget.',
+          type: SignalType.info,
+        ),
+      );
     }
 
     // Duplicate category alert
@@ -332,24 +379,29 @@ class AnalyticsEngine {
         .map((e) => e.key)
         .toList();
     if (overlappingCats.isNotEmpty) {
-      signals.add(SmartSignal(
-        icon: '🔁',
-        title: 'Overlapping ${overlappingCats.first} subscriptions',
-        subtitle:
-            'You have ${catMap[overlappingCats.first]} services in the same category.',
-        type: SignalType.warning,
-      ));
+      signals.add(
+        SmartSignal(
+          icon: '🔁',
+          title: 'Overlapping ${overlappingCats.first} subscriptions',
+          subtitle:
+              'You have ${catMap[overlappingCats.first]} services in the same category.',
+          type: SignalType.warning,
+        ),
+      );
     }
 
     // Free trial reminder
     final trials = subscriptions.where((s) => s.isFreeTrial).toList();
     if (trials.isNotEmpty) {
-      signals.add(SmartSignal(
-        icon: '⏳',
-        title: '${trials.length} free trial${trials.length > 1 ? 's' : ''} active',
-        subtitle: 'Don\'t forget to cancel before they convert.',
-        type: SignalType.alert,
-      ));
+      signals.add(
+        SmartSignal(
+          icon: '⏳',
+          title:
+              '${trials.length} free trial${trials.length > 1 ? 's' : ''} active',
+          subtitle: 'Don\'t forget to cancel before they convert.',
+          type: SignalType.alert,
+        ),
+      );
     }
 
     return signals;

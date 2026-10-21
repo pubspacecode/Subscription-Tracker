@@ -16,7 +16,11 @@ class MonthlySpendRecord extends HiveObject {
   @HiveField(2)
   DateTime recordedAt;
 
+  @HiveField(3)
+  String? currency;
+
   MonthlySpendRecord({
+    this.currency,
     required this.monthKey,
     required this.totalSpend,
     required this.recordedAt,

@@ -1,25 +1,22 @@
-import 'dart:io';
+import '../../../../core/notifications/notification_service.dart';
+import '../../../../core/services/image_store.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:permission_handler/permission_handler.dart';
 import 'package:intl/intl.dart';
 
 import '../application/subscription_parser_service.dart';
 
-import '../../../core/notifications/notification_service.dart';
 import '../../../core/presentation/widgets/bounceable.dart';
 import '../../../core/presentation/widgets/subscription_icon.dart';
 import '../../paywall/presentation/paywall_screen.dart';
+import '../../paywall/data/premium_service.dart';
 import '../data/subscription_model.dart';
 import '../data/subscription_repository.dart';
 import '../../../core/presentation/widgets/primary_button.dart';
 import '../../../core/database/hive_service.dart';
-import '../../settings/data/subscription_list_model.dart';
-import '../../settings/data/category_model.dart';
-import '../../settings/data/payment_method_model.dart';
 import '../../settings/presentation/lists_screen.dart';
 import '../../settings/presentation/categories_screen.dart';
 import '../../settings/presentation/payment_methods_screen.dart';
@@ -36,8 +33,8 @@ class AddSubscriptionScreen extends ConsumerStatefulWidget {
   final bool shouldParse;
 
   const AddSubscriptionScreen({
-    super.key, 
-    this.subscription, 
+    super.key,
+    this.subscription,
     this.initialName,
     this.initialIconCodePoint,
     this.initialColorValue,
@@ -48,23 +45,25 @@ class AddSubscriptionScreen extends ConsumerStatefulWidget {
   });
 
   @override
-  ConsumerState<AddSubscriptionScreen> createState() => _AddSubscriptionScreenState();
+  ConsumerState<AddSubscriptionScreen> createState() =>
+      _AddSubscriptionScreenState();
 }
 
 class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
   final _formKey = GlobalKey<FormState>();
-  
+
   late TextEditingController _nameController;
   late TextEditingController _amountController;
   late TextEditingController _urlController;
   late TextEditingController _notesController;
-  
+
   BillingCycle _billingCycle = BillingCycle.monthly;
   int _recurrenceFrequency = 1;
   String _recurrencePeriod = 'Month';
   String _category = 'Other'; // Default
   String _currency = 'USD'; // Default
   DateTime _nextRenewalDate = DateTime.now();
+  bool _renewalDateEdited = false;
   bool _reminderEnabled = true;
   String? _paymentMethod = 'None';
   bool _isFreeTrial = false;
@@ -74,22 +73,39 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
   XFile? _imageFile;
   bool _isAnalyzing = false;
 
-  final List<String> _notificationOptions = ['Same day', '1 day before', '2 days before', '3 days before', '1 week before'];
+  final List<String> _notificationOptions = [
+    'Same day',
+    '1 day before',
+    '2 days before',
+    '3 days before',
+    '1 week before',
+  ];
   String _selectedNotificationOption = '1 day before';
-  
+
   DateTime? _startDate;
   String _usageNotificationFrequency = 'Every 1 day';
-  final List<String> _usageNotificationOptions = ['Every 1 day', 'Every 2 days', 'Every 3 days', 'Every 1 week', 'Every 2 weeks'];
+  final List<String> _usageNotificationOptions = [
+    'Every 1 day',
+    'Every 2 days',
+    'Every 3 days',
+    'Every 1 week',
+    'Every 2 weeks',
+  ];
 
   @override
   void initState() {
     super.initState();
-    _nameController = TextEditingController(text: widget.subscription?.name ?? widget.initialName);
-    _amountController = TextEditingController(text: widget.subscription?.amount.toString());
+    _nameController = TextEditingController(
+      text: widget.subscription?.name ?? widget.initialName,
+    );
+    _amountController = TextEditingController(
+      text: widget.subscription?.amount.toString(),
+    );
     _urlController = TextEditingController(text: widget.subscription?.url);
     _notesController = TextEditingController(text: widget.subscription?.notes);
-    
-    _iconCodePoint = widget.subscription?.iconCodePoint ?? widget.initialIconCodePoint;
+
+    _iconCodePoint =
+        widget.subscription?.iconCodePoint ?? widget.initialIconCodePoint;
     _colorValue = widget.subscription?.colorValue ?? widget.initialColorValue;
 
     if (widget.subscription?.imagePath != null) {
@@ -98,10 +114,12 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
       _imageFile = XFile(widget.initialImagePath!);
     }
 
-     if (widget.subscription != null) {
+    if (widget.subscription != null) {
       _billingCycle = widget.subscription!.billingCycle;
       _category = widget.subscription!.category;
-      _nextRenewalDate = widget.subscription!.nextRenewalDate;
+      _nextRenewalDate = widget.subscription!.nextRenewalOnOrAfter(
+        DateTime.now(),
+      );
       _reminderEnabled = widget.subscription!.reminderEnabled;
       _paymentMethod = widget.subscription!.paymentMethod ?? 'None';
       _isFreeTrial = widget.subscription!.isFreeTrial;
@@ -110,15 +128,25 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
       _recurrenceFrequency = widget.subscription!.recurrenceFrequency;
       _recurrencePeriod = widget.subscription!.recurrencePeriod;
       _startDate = widget.subscription!.startDate;
-      _usageNotificationFrequency = widget.subscription!.usageNotificationFrequency ?? 'Every 1 day';
+      _usageNotificationFrequency =
+          widget.subscription!.usageNotificationFrequency ?? 'Every 1 day';
+      final days = widget.subscription!.renewalReminderDays;
+      if (days == 0) {
+        _selectedNotificationOption = 'Same day';
+      } else if (days == 2)
+        _selectedNotificationOption = '2 days before';
+      else if (days == 3)
+        _selectedNotificationOption = '3 days before';
+      else if (days == 7)
+        _selectedNotificationOption = '1 week before';
     } else {
       // Set defaults from Hive if available
       if (HiveService.listsBox.isNotEmpty) {
         _listName = HiveService.listsBox.values.first.name;
       }
       if (HiveService.categoriesBox.isNotEmpty) {
-         // Optionally set first category, or keep 'Other'/Default
-         // _category = HiveService.categoriesBox.values.first.name; 
+        // Optionally set first category, or keep 'Other'/Default
+        // _category = HiveService.categoriesBox.values.first.name;
       }
       // Set default currency to preferrred currency
       final preferredCurrency = ref.read(currencyProvider);
@@ -128,24 +156,14 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
         _amountController.text = widget.initialAmount!;
       }
       if (widget.initialNextRenewalDate != null) {
-         _nextRenewalDate = widget.initialNextRenewalDate!;
+        _nextRenewalDate = widget.initialNextRenewalDate!;
       }
 
       if (widget.shouldParse && widget.initialImagePath != null) {
         _isAnalyzing = true;
         WidgetsBinding.instance.addPostFrameCallback((_) {
-            _analyzeImage(widget.initialImagePath!);
+          _analyzeImage(widget.initialImagePath!);
         });
-      }
-      
-      // Set default notification offset if not set
-      if (widget.subscription != null) {
-        final days = widget.subscription!.renewalReminderDays;
-        if (days == 0) _selectedNotificationOption = 'Same day';
-        else if (days == 1) _selectedNotificationOption = '1 day before';
-        else if (days == 2) _selectedNotificationOption = '2 days before';
-        else if (days == 3) _selectedNotificationOption = '3 days before';
-        else if (days == 7) _selectedNotificationOption = '1 week before';
       }
     }
   }
@@ -157,45 +175,49 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
 
       if (mounted) {
         setState(() {
-           _isAnalyzing = false;
-           
-           if (data.detectedSubscriptions != null && data.detectedSubscriptions!.isNotEmpty) {
-               context.push('/detected_subscriptions', extra: data.detectedSubscriptions);
-               return;
-           }
-           
-           if (data.amount != null) {
-             _amountController.text = data.amount!;
-           }
-           if (data.date != null) {
-             _nextRenewalDate = data.date!;
-           }
-           if (data.name != null) {
-             _nameController.text = data.name!;
-           }
-           if (data.iconCodePoint != null) {
-             _iconCodePoint = data.iconCodePoint!;
-           }
-           if (data.colorValue != null) {
-             _colorValue = data.colorValue!;
-           }
-           if (data.currency != null) {
-             _currency = data.currency!;
-           }
-           if (data.billingCycle != null) {
-             _billingCycle = data.billingCycle!;
-             // infer period/frequency from billing cycle for backward compatibility
-             if (_billingCycle == BillingCycle.weekly) {
-               _recurrencePeriod = 'Week';
-               _recurrenceFrequency = 1;
-             } else if (_billingCycle == BillingCycle.yearly) {
-               _recurrencePeriod = 'Year';
-               _recurrenceFrequency = 1;
-             } else {
-               _recurrencePeriod = 'Month';
-               _recurrenceFrequency = 1;
-             }
-           }
+          _isAnalyzing = false;
+
+          if (data.detectedSubscriptions != null &&
+              data.detectedSubscriptions!.isNotEmpty) {
+            context.push(
+              '/detected_subscriptions',
+              extra: data.detectedSubscriptions,
+            );
+            return;
+          }
+
+          if (data.amount != null) {
+            _amountController.text = data.amount!;
+          }
+          if (data.date != null) {
+            _nextRenewalDate = data.date!;
+          }
+          if (data.name != null) {
+            _nameController.text = data.name!;
+          }
+          if (data.iconCodePoint != null) {
+            _iconCodePoint = data.iconCodePoint!;
+          }
+          if (data.colorValue != null) {
+            _colorValue = data.colorValue!;
+          }
+          if (data.currency != null) {
+            _currency = data.currency!;
+          }
+          if (data.billingCycle != null) {
+            _billingCycle = data.billingCycle!;
+            // infer period/frequency from billing cycle for backward compatibility
+            if (_billingCycle == BillingCycle.weekly) {
+              _recurrencePeriod = 'Week';
+              _recurrenceFrequency = 1;
+            } else if (_billingCycle == BillingCycle.yearly) {
+              _recurrencePeriod = 'Year';
+              _recurrenceFrequency = 1;
+            } else {
+              _recurrencePeriod = 'Month';
+              _recurrenceFrequency = 1;
+            }
+          }
         });
       }
     } catch (e) {
@@ -227,7 +249,9 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
         return Theme(
           data: Theme.of(context).copyWith(
             dialogTheme: DialogThemeData(
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
             ),
           ),
           child: child!,
@@ -237,6 +261,7 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
     if (picked != null && picked != _nextRenewalDate) {
       setState(() {
         _nextRenewalDate = picked;
+        _renewalDateEdited = true;
       });
     }
   }
@@ -254,7 +279,9 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
       builder: (context) {
         return Dialog(
           backgroundColor: const Color(0xFF1C1C1E),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
           insetPadding: const EdgeInsets.all(20),
           child: ConstrainedBox(
             constraints: BoxConstraints(
@@ -264,39 +291,59 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Padding(
-                   padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16), 
-                   child: Row(
-                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                     children: [
-                       Text(title, style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
-                       if (onAddNew != null)
-                         GestureDetector(
-                           onTap: () {
-                             Navigator.pop(context);
-                             onAddNew();
-                           },
-                           child: const Icon(Icons.add, color: Colors.purple),
-                         ),
-                     ],
-                   )
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 20,
+                    horizontal: 16,
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      if (onAddNew != null)
+                        GestureDetector(
+                          onTap: () {
+                            Navigator.pop(context);
+                            onAddNew();
+                          },
+                          child: const Icon(Icons.add, color: Colors.purple),
+                        ),
+                    ],
+                  ),
                 ),
                 Flexible(
                   child: ListView.separated(
                     shrinkWrap: true,
                     itemCount: items.length,
-                    separatorBuilder: (ctx, index) => const Divider(height: 1, color: Color(0xFF2C2C2E)),
+                    separatorBuilder: (ctx, index) =>
+                        const Divider(height: 1, color: Color(0xFF2C2C2E)),
                     itemBuilder: (context, index) {
                       final item = items[index];
                       final isSelected = item == selectedItem;
                       return ListTile(
                         title: Text(
                           item,
-                          style: const TextStyle(color: Colors.white, fontSize: 16),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 16,
+                          ),
                         ),
-                        trailing: isSelected 
-                            ? const Icon(Icons.check, color: Colors.purple, size: 20)
+                        trailing: isSelected
+                            ? const Icon(
+                                Icons.check,
+                                color: Colors.purple,
+                                size: 20,
+                              )
                             : null,
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 20,
+                        ),
                         onTap: () {
                           onSelected(item);
                           Navigator.pop(context);
@@ -324,7 +371,7 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
       builder: (BuildContext context) {
         int tempFrequency = _recurrenceFrequency;
         String tempPeriod = _recurrencePeriod;
-        
+
         return StatefulBuilder(
           builder: (context, setModalState) {
             return Container(
@@ -336,25 +383,42 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text('Billing Cycle', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+                      const Text(
+                        'Billing Cycle',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
                       GestureDetector(
                         onTap: () {
                           setState(() {
                             _recurrenceFrequency = tempFrequency;
                             _recurrencePeriod = tempPeriod;
-                            
+
                             // Update legacy billingCycle for backward compatibility
                             if (tempFrequency == 1) {
-                              if (tempPeriod == 'Week') _billingCycle = BillingCycle.weekly;
-                              else if (tempPeriod == 'Year') _billingCycle = BillingCycle.yearly;
-                              else _billingCycle = BillingCycle.monthly;
+                              if (tempPeriod == 'Week') {
+                                _billingCycle = BillingCycle.weekly;
+                              } else if (tempPeriod == 'Year')
+                                _billingCycle = BillingCycle.yearly;
+                              else
+                                _billingCycle = BillingCycle.monthly;
                             } else {
-                              _billingCycle = BillingCycle.monthly; // Default fallback
+                              _billingCycle =
+                                  BillingCycle.monthly; // Default fallback
                             }
                           });
                           Navigator.pop(context);
                         },
-                        child: const Text('Done', style: TextStyle(color: Colors.purple, fontWeight: FontWeight.bold)),
+                        child: const Text(
+                          'Done',
+                          style: TextStyle(
+                            color: Colors.purple,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -369,7 +433,9 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
                             perspective: 0.005,
                             diameterRatio: 1.2,
                             physics: const FixedExtentScrollPhysics(),
-                            controller: FixedExtentScrollController(initialItem: tempFrequency - 1),
+                            controller: FixedExtentScrollController(
+                              initialItem: tempFrequency - 1,
+                            ),
                             onSelectedItemChanged: (index) {
                               setModalState(() {
                                 tempFrequency = index + 1;
@@ -382,9 +448,13 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
                                   child: Text(
                                     '${index + 1}',
                                     style: TextStyle(
-                                      color: (index + 1) == tempFrequency ? Colors.white : Colors.grey,
+                                      color: (index + 1) == tempFrequency
+                                          ? Colors.white
+                                          : Colors.grey,
                                       fontSize: 20,
-                                      fontWeight: (index + 1) == tempFrequency ? FontWeight.bold : FontWeight.normal,
+                                      fontWeight: (index + 1) == tempFrequency
+                                          ? FontWeight.bold
+                                          : FontWeight.normal,
                                     ),
                                   ),
                                 );
@@ -399,24 +469,47 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
                             perspective: 0.005,
                             diameterRatio: 1.2,
                             physics: const FixedExtentScrollPhysics(),
-                            controller: FixedExtentScrollController(initialItem: ['Day', 'Week', 'Month', 'Year'].indexOf(tempPeriod)),
+                            controller: FixedExtentScrollController(
+                              initialItem: [
+                                'Day',
+                                'Week',
+                                'Month',
+                                'Year',
+                              ].indexOf(tempPeriod),
+                            ),
                             onSelectedItemChanged: (index) {
                               setModalState(() {
-                                tempPeriod = ['Day', 'Week', 'Month', 'Year'][index];
+                                tempPeriod = [
+                                  'Day',
+                                  'Week',
+                                  'Month',
+                                  'Year',
+                                ][index];
                               });
                             },
                             childDelegate: ListWheelChildBuilderDelegate(
                               childCount: 4,
                               builder: (context, index) {
-                                final item = ['Day', 'Week', 'Month', 'Year'][index];
+                                final item = [
+                                  'Day',
+                                  'Week',
+                                  'Month',
+                                  'Year',
+                                ][index];
                                 final isSelected = item == tempPeriod;
                                 return Center(
                                   child: Text(
-                                    isSelected && tempFrequency > 1 ? '${item}s' : item,
+                                    isSelected && tempFrequency > 1
+                                        ? '${item}s'
+                                        : item,
                                     style: TextStyle(
-                                      color: isSelected ? Colors.white : Colors.grey,
+                                      color: isSelected
+                                          ? Colors.white
+                                          : Colors.grey,
                                       fontSize: 20,
-                                      fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                                      fontWeight: isSelected
+                                          ? FontWeight.bold
+                                          : FontWeight.normal,
                                     ),
                                   ),
                                 );
@@ -430,27 +523,31 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
                 ],
               ),
             );
-          }
+          },
         );
       },
     );
   }
 
   void _showListPicker() {
-    final lists = HiveService.listsBox.values.toList()..sort((a, b) => a.order.compareTo(b.order));
+    final lists = HiveService.listsBox.values.toList()
+      ..sort((a, b) => a.order.compareTo(b.order));
     final items = lists.map((e) => e.name).toList();
-    
+
     _showPicker(
       title: 'Select List',
       items: items,
       selectedItem: _listName,
       onSelected: (val) => setState(() => _listName = val),
-      onAddNew: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ListsScreen())),
+      onAddNew: () => Navigator.of(
+        context,
+      ).push(MaterialPageRoute(builder: (_) => const ListsScreen())),
     );
   }
 
   void _showCategoryPicker() {
-    final categories = HiveService.categoriesBox.values.toList()..sort((a, b) => a.order.compareTo(b.order));
+    final categories = HiveService.categoriesBox.values.toList()
+      ..sort((a, b) => a.order.compareTo(b.order));
     final items = categories.map((e) => e.name).toList();
 
     _showPicker(
@@ -458,7 +555,9 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
       items: items,
       selectedItem: _category,
       onSelected: (val) => setState(() => _category = val),
-      onAddNew: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CategoriesScreen())),
+      onAddNew: () => Navigator.of(
+        context,
+      ).push(MaterialPageRoute(builder: (_) => const CategoriesScreen())),
     );
   }
 
@@ -471,7 +570,9 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
       items: items,
       selectedItem: _paymentMethod ?? 'None',
       onSelected: (val) => setState(() => _paymentMethod = val),
-      onAddNew: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PaymentMethodsScreen())),
+      onAddNew: () => Navigator.of(
+        context,
+      ).push(MaterialPageRoute(builder: (_) => const PaymentMethodsScreen())),
     );
   }
 
@@ -485,12 +586,128 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
   }
 
   void _showCurrencyPicker() {
-    final codes = supportedCurrencies.map((e) => e.code).toList();
-    _showPicker(
-      title: 'Currency',
-      items: codes,
-      selectedItem: _currency,
-      onSelected: (val) => setState(() => _currency = val),
+    showDialog(
+      context: context,
+      builder: (context) {
+        String searchQuery = '';
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            final filteredCurrencies = supportedCurrencies.where((c) {
+              final query = searchQuery.toLowerCase();
+              return c.code.toLowerCase().contains(query) ||
+                  c.countryName.toLowerCase().contains(query);
+            }).toList();
+
+            return Dialog(
+              backgroundColor: const Color(0xFF1C1C1E),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
+              insetPadding: const EdgeInsets.all(20),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(context).size.height * 0.8,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.fromLTRB(20, 20, 20, 10),
+                      child: Text(
+                        'Select Currency',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 8,
+                      ),
+                      child: TextField(
+                        style: const TextStyle(color: Colors.white),
+                        decoration: InputDecoration(
+                          hintText: 'Search currency or country...',
+                          hintStyle: TextStyle(
+                            color: Colors.white.withOpacity(0.3),
+                          ),
+                          prefixIcon: const Icon(
+                            Icons.search,
+                            color: Colors.grey,
+                            size: 20,
+                          ),
+                          filled: true,
+                          fillColor: const Color(0xFF2C2C2E),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide.none,
+                          ),
+                          contentPadding: const EdgeInsets.symmetric(
+                            vertical: 0,
+                          ),
+                        ),
+                        onChanged: (value) {
+                          setDialogState(() {
+                            searchQuery = value;
+                          });
+                        },
+                      ),
+                    ),
+                    Flexible(
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        itemCount: filteredCurrencies.length,
+                        separatorBuilder: (ctx, index) =>
+                            const Divider(height: 1, color: Color(0xFF2C2C2E)),
+                        itemBuilder: (context, index) {
+                          final currency = filteredCurrencies[index];
+                          final isSelected = currency.code == _currency;
+                          return ListTile(
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 20,
+                              vertical: 4,
+                            ),
+                            title: Text(
+                              '${currency.code} ${currency.symbol}',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            subtitle: Text(
+                              currency.countryName,
+                              style: TextStyle(
+                                color: Colors.white.withOpacity(0.4),
+                                fontSize: 12,
+                              ),
+                            ),
+                            trailing: isSelected
+                                ? const Icon(
+                                    Icons.check_circle,
+                                    color: Colors.purpleAccent,
+                                    size: 24,
+                                  )
+                                : null,
+                            onTap: () {
+                              setState(() => _currency = currency.code);
+                              Navigator.pop(context);
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
     );
   }
 
@@ -504,7 +721,9 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
         return Theme(
           data: Theme.of(context).copyWith(
             dialogTheme: DialogThemeData(
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
             ),
           ),
           child: child!,
@@ -528,88 +747,63 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
   }
 
   Future<void> _pickImage() async {
-    showModalBottomSheet(
+    final source = await showModalBottomSheet<ImageSource>(
       context: context,
-      backgroundColor: const Color(0xFF1C1C1E),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      builder: (sheet) => SafeArea(
+        child: Wrap(
+          children: [
+            ListTile(
+              leading: const Icon(Icons.camera_alt),
+              title: const Text('Take a photo'),
+              onTap: () => Navigator.pop(sheet, ImageSource.camera),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library),
+              title: const Text('Choose from gallery'),
+              onTap: () => Navigator.pop(sheet, ImageSource.gallery),
+            ),
+          ],
+        ),
       ),
-      builder: (BuildContext context) {
-        return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                leading: const Icon(Icons.camera_alt, color: Colors.white),
-                title: const Text('Take a photo', style: TextStyle(color: Colors.white)),
-                onTap: () async {
-                  Navigator.pop(context);
-                  // Request camera permission on Android
-                  final status = await Permission.camera.request();
-                  if (status.isGranted) {
-                    final ImagePicker picker = ImagePicker();
-                    final XFile? image = await picker.pickImage(source: ImageSource.camera);
-                    if (image != null) {
-                      setState(() { _imageFile = image; });
-                    }
-                  } else if (status.isPermanentlyDenied) {
-                    await openAppSettings();
-                  } else if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Camera permission is required to take a photo.')),
-                    );
-                  }
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.photo_library, color: Colors.white),
-                title: const Text('Choose from gallery', style: TextStyle(color: Colors.white)),
-                onTap: () async {
-                  Navigator.pop(context);
-                  // Android 13+ uses READ_MEDIA_IMAGES; older uses READ_EXTERNAL_STORAGE
-                  final Permission storagePermission =
-                      (await Permission.photos.status).isGranted
-                          ? Permission.photos
-                          : Permission.storage;
-                  final status = await storagePermission.request();
-                  if (status.isGranted || status.isLimited) {
-                    final ImagePicker picker = ImagePicker();
-                    final XFile? image = await picker.pickImage(source: ImageSource.gallery);
-                    if (image != null) {
-                      setState(() { _imageFile = image; });
-                    }
-                  } else if (status.isPermanentlyDenied) {
-                    await openAppSettings();
-                  } else if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Gallery permission is required to choose a photo.')),
-                    );
-                  }
-                },
-              ),
-            ],
+    );
+    if (source == null) return;
+    try {
+      final image = await ImagePicker().pickImage(source: source);
+      if (mounted && image != null) setState(() => _imageFile = image);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Unable to open the camera or photo picker. Check access in device Settings.',
+            ),
           ),
         );
-      },
-    );
+      }
+    }
   }
-
 
   void _saveSubscription() {
     if (!_formKey.currentState!.validate()) {
       showDialog(
-        context: context, 
+        context: context,
         builder: (context) => AlertDialog(
           backgroundColor: const Color(0xFF1C1C1E),
-          title: const Text('Missing Information', style: TextStyle(color: Colors.white)),
-          content: const Text('Please enter a Name and Amount for the subscription.', style: TextStyle(color: Colors.white70)),
+          title: const Text(
+            'Missing Information',
+            style: TextStyle(color: Colors.white),
+          ),
+          content: const Text(
+            'Please enter a Name and Amount for the subscription.',
+            style: TextStyle(color: Colors.white70),
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
               child: const Text('OK', style: TextStyle(color: Colors.purple)),
             ),
           ],
-        )
+        ),
       );
       return;
     }
@@ -618,16 +812,24 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
     final name = _nameController.text.trim();
 
     // 1. Check Free Tier Limit
-    final currentCount = repository.getAllSubscriptions().where((s) => s.isActive).length;
-    if (widget.subscription == null && currentCount >= 5) {
-      Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PaywallScreen()));
+    final currentCount = repository
+        .getAllSubscriptions()
+        .where((s) => s.isActive)
+        .length;
+    if ((widget.subscription == null || !widget.subscription!.isInBox) &&
+        !PremiumService().isPremium &&
+        currentCount >= 5) {
+      Navigator.of(
+        context,
+      ).push(MaterialPageRoute(builder: (_) => const PaywallScreen()));
       return;
     }
 
     // 2. Check for duplicate name (case-insensitive, exclude self if editing)
-    final isDuplicate = repository.getAllSubscriptions().any((s) => 
-      s.name.toLowerCase() == name.toLowerCase() && 
-      (widget.subscription == null || s.id != widget.subscription!.id)
+    final isDuplicate = repository.getAllSubscriptions().any(
+      (s) =>
+          s.name.toLowerCase() == name.toLowerCase() &&
+          (widget.subscription == null || s.id != widget.subscription!.id),
     );
 
     if (isDuplicate) {
@@ -635,11 +837,16 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
         context: context,
         builder: (ctx) => AlertDialog(
           backgroundColor: const Color(0xFF1C1C1E),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          title: const Text('Duplicate Name', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          title: const Text(
+            'Duplicate Name',
+            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+          ),
           content: const Text(
-            'A subscription with this name already exists. Save anyway?', 
-            style: TextStyle(color: Colors.white70, fontSize: 14)
+            'A subscription with this name already exists. Save anyway?',
+            style: TextStyle(color: Colors.white70, fontSize: 14),
           ),
           actions: [
             TextButton(
@@ -651,7 +858,13 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
                 Navigator.pop(ctx);
                 _performSave();
               },
-              child: const Text('Save Anyway', style: TextStyle(color: Colors.purple, fontWeight: FontWeight.bold)),
+              child: const Text(
+                'Save Anyway',
+                style: TextStyle(
+                  color: Colors.purple,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
             ),
           ],
         ),
@@ -661,102 +874,151 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
     }
   }
 
-  void _performSave() {
-    final repository = ref.read(subscriptionRepositoryProvider);
-    final name = _nameController.text.trim();
-    final amount = double.tryParse(_amountController.text.trim()) ?? 0.0;
-    
-    // Map offset
-    int daysBefore = 1;
-    if (_selectedNotificationOption == 'Same day') daysBefore = 0;
-    else if (_selectedNotificationOption == '1 day before') daysBefore = 1;
-    else if (_selectedNotificationOption == '2 days before') daysBefore = 2;
-    else if (_selectedNotificationOption == '3 days before') daysBefore = 3;
-    else if (_selectedNotificationOption == '1 week before') daysBefore = 7;
+  bool _saving = false;
+  Future<void> _performSave() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      final isNew =
+          widget.subscription == null || !widget.subscription!.isInBox;
+      if (_reminderEnabled) await NotificationService().requestPermissions();
 
-    if (widget.subscription == null || !widget.subscription!.isInBox) {
-      // Create new
-      final newSubscription = Subscription.create(
-        name: name,
-        amount: amount,
-        currency: _currency,
-        billingCycle: _billingCycle,
-        nextRenewalDate: _nextRenewalDate,
-        category: _category,
-        notes: _notesController.text.trim().isEmpty ? null : _notesController.text.trim(),
-        reminderEnabled: _reminderEnabled,
-        url: _urlController.text.trim().isEmpty ? null : _urlController.text.trim(),
-        paymentMethod: _paymentMethod == 'None' ? null : _paymentMethod,
-        isFreeTrial: _isFreeTrial,
-        listName: _listName,
-        iconCodePoint: _iconCodePoint,
-        colorValue: _colorValue,
-        imagePath: _imageFile?.path,
-        recurrenceFrequency: _recurrenceFrequency,
-        recurrencePeriod: _recurrencePeriod,
-        startDate: _startDate,
-        usageNotificationFrequency: _usageNotificationFrequency,
-        renewalReminderDays: daysBefore,
-      );
+      final repository = ref.read(subscriptionRepositoryProvider);
+      final name = _nameController.text.trim();
+      final amount = double.tryParse(_amountController.text.trim()) ?? 0.0;
 
-      repository.addSubscription(newSubscription);
-    } else {
-      // Update existing logic
-      widget.subscription!.name = name;
-      widget.subscription!.amount = amount;
-      widget.subscription!.currency = _currency;
-      widget.subscription!.billingCycle = _billingCycle;
-      widget.subscription!.nextRenewalDate = _nextRenewalDate;
-      widget.subscription!.category = _category;
-      widget.subscription!.notes = _notesController.text.trim().isEmpty ? null : _notesController.text.trim();
-      widget.subscription!.reminderEnabled = _reminderEnabled;
-      widget.subscription!.url = _urlController.text.trim().isEmpty ? null : _urlController.text.trim();
-      widget.subscription!.paymentMethod = _paymentMethod == 'None' ? null : _paymentMethod;
-      widget.subscription!.isFreeTrial = _isFreeTrial;
-      widget.subscription!.listName = _listName;
-      widget.subscription!.iconCodePoint = _iconCodePoint; 
-      widget.subscription!.colorValue = _colorValue;
-      widget.subscription!.imagePath = _imageFile?.path;
-      widget.subscription!.recurrenceFrequency = _recurrenceFrequency;
-      widget.subscription!.recurrencePeriod = _recurrencePeriod;
-      widget.subscription!.startDate = _startDate;
-      widget.subscription!.usageNotificationFrequency = _usageNotificationFrequency;
-      widget.subscription!.renewalReminderDays = daysBefore;
-      
-      repository.updateSubscription(widget.subscription!);
+      // Map offset
+      int daysBefore = 1;
+      if (_selectedNotificationOption == 'Same day') {
+        daysBefore = 0;
+      } else if (_selectedNotificationOption == '1 day before')
+        daysBefore = 1;
+      else if (_selectedNotificationOption == '2 days before')
+        daysBefore = 2;
+      else if (_selectedNotificationOption == '3 days before')
+        daysBefore = 3;
+      else if (_selectedNotificationOption == '1 week before')
+        daysBefore = 7;
+
+      if (widget.subscription == null || !widget.subscription!.isInBox) {
+        // Create new
+        final newSubscription = Subscription.create(
+          name: name,
+          amount: amount,
+          currency: _currency,
+          billingCycle: _billingCycle,
+          nextRenewalDate: _nextRenewalDate,
+          category: _category,
+          notes: _notesController.text.trim().isEmpty
+              ? null
+              : _notesController.text.trim(),
+          reminderEnabled: _reminderEnabled,
+          url: _urlController.text.trim().isEmpty
+              ? null
+              : _urlController.text.trim(),
+          paymentMethod: _paymentMethod == 'None' ? null : _paymentMethod,
+          isFreeTrial: _isFreeTrial,
+          listName: _listName,
+          iconCodePoint: _iconCodePoint,
+          colorValue: _colorValue,
+          imagePath: await ImageStore.persist(_imageFile?.path),
+          recurrenceFrequency: _recurrenceFrequency,
+          recurrencePeriod: _recurrencePeriod,
+          startDate: _startDate,
+          usageNotificationFrequency: _usageNotificationFrequency,
+          renewalReminderDays: daysBefore,
+        );
+
+        await repository.addSubscription(newSubscription);
+      } else {
+        // Update existing logic
+        // Edit a detached copy so the repository can still read the previous price.
+        final edited = Subscription.fromJson(widget.subscription!.toJson());
+        edited.name = name;
+        edited.amount = amount;
+        edited.currency = _currency;
+        edited.billingCycle = _billingCycle;
+        edited.nextRenewalDate = _renewalDateEdited
+            ? _nextRenewalDate
+            : widget.subscription!.nextRenewalDate;
+        edited.category = _category;
+        edited.notes = _notesController.text.trim().isEmpty
+            ? null
+            : _notesController.text.trim();
+        edited.reminderEnabled = _reminderEnabled;
+        edited.url = _urlController.text.trim().isEmpty
+            ? null
+            : _urlController.text.trim();
+        edited.paymentMethod = _paymentMethod == 'None' ? null : _paymentMethod;
+        edited.isFreeTrial = _isFreeTrial;
+        edited.listName = _listName;
+        edited.iconCodePoint = _iconCodePoint;
+        edited.colorValue = _colorValue;
+        edited.imagePath = await ImageStore.persist(_imageFile?.path);
+        edited.recurrenceFrequency = _recurrenceFrequency;
+        edited.recurrencePeriod = _recurrencePeriod;
+        edited.startDate = _startDate;
+        edited.usageNotificationFrequency = _usageNotificationFrequency;
+        edited.renewalReminderDays = daysBefore;
+
+        await repository.updateSubscription(edited);
+      }
+
+      if (!mounted) return;
+      final reminderWarning = NotificationService().warning.value;
+      if (reminderWarning != null && _reminderEnabled) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Saved. $reminderWarning')));
+      }
+      if (isNew) {
+        // Adding: Go back (returns true to indicate success)
+        context.pop(true);
+      } else {
+        // Editing: Go back to Details
+        context.pop();
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Could not save: $error')));
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
-    
-    if (widget.subscription == null || !widget.subscription!.isInBox) {
-      // Adding: Go back (returns true to indicate success)
-      context.pop(true);
-    } else {
-      // Editing: Go back to Details
-      context.pop();
-    } 
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF000000), 
+      backgroundColor: const Color(0xFF000000),
       appBar: AppBar(
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_ios_new, size: 20),
           onPressed: () => context.pop(),
         ),
-        title: Text(widget.subscription != null ? 'Edit Subscription' : 'Add Details', style: const TextStyle(fontWeight: FontWeight.bold)),
+        title: Text(
+          widget.subscription?.isInBox == true
+              ? 'Edit Subscription'
+              : 'Add Details',
+          style: const TextStyle(fontWeight: FontWeight.bold),
+        ),
         centerTitle: true,
-        bottom: _isAnalyzing 
+        bottom: _isAnalyzing
             ? const PreferredSize(
-                preferredSize: Size.fromHeight(4), 
-                child: LinearProgressIndicator(color: Colors.purpleAccent, backgroundColor: Colors.transparent),
-              ) 
+                preferredSize: Size.fromHeight(4),
+                child: LinearProgressIndicator(
+                  color: Colors.purpleAccent,
+                  backgroundColor: Colors.transparent,
+                ),
+              )
             : null,
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: 16.0, top: 8.0, bottom: 8.0),
             child: PrimaryButton(
-              onPressed: _saveSubscription,
+              onPressed: _saving ? null : _saveSubscription,
               text: widget.subscription != null ? 'Submit' : 'Save',
               height: 36,
               width: 80,
@@ -789,7 +1051,12 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
                       builder: (context, _) {
                         return SubscriptionIcon(
                           name: _nameController.text,
-                          iconCodePoint: _iconCodePoint ?? (_nameController.text.isEmpty && _imageFile == null ? Icons.add.codePoint : null),
+                          iconCodePoint:
+                              _iconCodePoint ??
+                              (_nameController.text.isEmpty &&
+                                      _imageFile == null
+                                  ? Icons.add.codePoint
+                                  : null),
                           colorValue: _colorValue,
                           imagePath: _imageFile?.path,
                           size: 50,
@@ -804,7 +1071,10 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
                       children: [
                         TextFormField(
                           controller: _nameController,
-                          style: const TextStyle(fontSize: 18, color: Colors.white),
+                          style: const TextStyle(
+                            fontSize: 18,
+                            color: Colors.white,
+                          ),
                           decoration: const InputDecoration(
                             hintText: 'Name',
                             hintStyle: TextStyle(color: Colors.grey),
@@ -812,31 +1082,67 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
                             contentPadding: EdgeInsets.zero,
                             isDense: true,
                           ),
-                          validator: (value) => value == null || value.isEmpty ? 'Required' : null,
+                          validator: (value) => value == null || value.isEmpty
+                              ? 'Required'
+                              : null,
                         ),
                         Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF3A3A3C),
-                                  borderRadius: BorderRadius.circular(4),
+                            GestureDetector(
+                              onTap: _showCurrencyPicker,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 6,
                                 ),
-                                child: GestureDetector(
-                                  onTap: _showCurrencyPicker,
-                                  child: Text(
-                                    supportedCurrencies.firstWhere((c) => c.code == _currency, orElse: () => const Currency('USD', '\$')).symbol, 
-                                    style: const TextStyle(color: Colors.white, fontSize: 12),
+                                decoration: BoxDecoration(
+                                  color: const Color(
+                                    0xFF2C2C2E,
+                                  ), // Match input field backgrounds
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: Colors.white.withOpacity(0.1),
                                   ),
                                 ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      _currency, // Show code instead of just symbol for clarity
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Icon(
+                                      Icons.keyboard_arrow_down,
+                                      color: Colors.white.withOpacity(0.5),
+                                      size: 16,
+                                    ),
+                                  ],
+                                ),
                               ),
-                            const SizedBox(width: 8),
+                            ),
+                            const SizedBox(width: 12),
                             Expanded(
                               child: TextFormField(
                                 controller: _amountController,
-                                style: const TextStyle(fontSize: 16, color: Colors.grey),
-                                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'^\d+\.?\d{0,2}'))],
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  color: Colors.grey,
+                                ),
+                                keyboardType:
+                                    const TextInputType.numberWithOptions(
+                                      decimal: true,
+                                    ),
+                                inputFormatters: [
+                                  FilteringTextInputFormatter.allow(
+                                    RegExp(r'^\d+\.?\d{0,2}'),
+                                  ),
+                                ],
                                 decoration: const InputDecoration(
                                   hintText: '0.00',
                                   hintStyle: TextStyle(color: Colors.grey),
@@ -848,7 +1154,9 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
                                   if (value == null || value.isEmpty) {
                                     return 'Required';
                                   }
-                                  if (double.tryParse(value) == null) {
+                                  if (double.tryParse(value) == null ||
+                                      !double.parse(value).isFinite ||
+                                      double.parse(value) < 0) {
                                     return 'Invalid';
                                   }
                                   return null;
@@ -868,7 +1176,14 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
             // SCHEDULE CARD
             const Padding(
               padding: EdgeInsets.only(left: 12, bottom: 8),
-              child: Text('SCHEDULE', style: TextStyle(color: Colors.grey, fontSize: 13, fontWeight: FontWeight.bold)),
+              child: Text(
+                'SCHEDULE',
+                style: TextStyle(
+                  color: Colors.grey,
+                  fontSize: 13,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
             ),
             Container(
               decoration: BoxDecoration(
@@ -877,18 +1192,23 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
               ),
               child: Column(
                 children: [
-                   _buildRowItem(
-                    'Start date', 
+                  _buildRowItem(
+                    'Start date',
                     trailing: InkWell(
                       onTap: () => _selectStartDate(context),
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
                         decoration: BoxDecoration(
                           color: const Color(0xFF3A3A3C),
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Text(
-                          DateFormat('d MMM yyyy').format(_startDate ?? DateTime.now()),
+                          DateFormat(
+                            'd MMM yyyy',
+                          ).format(_startDate ?? DateTime.now()),
                           style: const TextStyle(color: Colors.white),
                         ),
                       ),
@@ -896,11 +1216,14 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
                   ),
                   _buildDivider(),
                   _buildRowItem(
-                    'Payment date', 
+                    'Payment date',
                     trailing: InkWell(
                       onTap: () => _selectDate(context),
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
                         decoration: BoxDecoration(
                           color: const Color(0xFF3A3A3C),
                           borderRadius: BorderRadius.circular(8),
@@ -915,7 +1238,8 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
                   _buildDivider(),
                   _buildRowItem(
                     'Billing Cycle',
-                    trailingText: 'Every ${_recurrenceFrequency > 1 ? '$_recurrenceFrequency ' : ''}${_recurrencePeriod.toLowerCase()}${_recurrenceFrequency > 1 ? 's' : ''}',
+                    trailingText:
+                        'Every ${_recurrenceFrequency > 1 ? '$_recurrenceFrequency ' : ''}${_recurrencePeriod.toLowerCase()}${_recurrenceFrequency > 1 ? 's' : ''}',
                     hasArrow: true,
                     onTap: _showCustomBillingCyclePicker,
                   ),
@@ -936,12 +1260,19 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
               ),
             ),
             const SizedBox(height: 24),
-            
+
             // DETAILS CARD
             // DETAILS CARD
             const Padding(
               padding: EdgeInsets.only(left: 12, bottom: 8),
-              child: Text('DETAILS', style: TextStyle(color: Colors.grey, fontSize: 13, fontWeight: FontWeight.bold)),
+              child: Text(
+                'DETAILS',
+                style: TextStyle(
+                  color: Colors.grey,
+                  fontSize: 13,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
             ),
             Container(
               decoration: BoxDecoration(
@@ -951,14 +1282,14 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
               child: Column(
                 children: [
                   _buildRowItem(
-                    'List', 
-                    trailingText: _listName, 
+                    'List',
+                    trailingText: _listName,
                     hasArrow: true,
                     onTap: _showListPicker,
                   ),
                   _buildDivider(),
                   _buildRowItem(
-                    'Category', 
+                    'Category',
                     trailingText: _category,
                     hasArrow: true,
                     onTap: _showCategoryPicker,
@@ -979,7 +1310,14 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
             // NOTIFICATION CARD
             const Padding(
               padding: EdgeInsets.only(left: 12, bottom: 8),
-              child: Text('NOTIFICATIONS', style: TextStyle(color: Colors.grey, fontSize: 13, fontWeight: FontWeight.bold)),
+              child: Text(
+                'NOTIFICATIONS',
+                style: TextStyle(
+                  color: Colors.grey,
+                  fontSize: 13,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
             ),
             Container(
               decoration: BoxDecoration(
@@ -988,15 +1326,15 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
               ),
               child: Column(
                 children: [
-                   _buildRowItem(
-                    'Renewal Notification', 
+                  _buildRowItem(
+                    'Renewal Notification',
                     trailingText: _selectedNotificationOption,
                     hasArrow: true,
                     onTap: _showNotificationPicker,
                   ),
                   _buildDivider(),
                   _buildRowItem(
-                    'Still using Notification', 
+                    'Still using Notification',
                     trailingText: _usageNotificationFrequency,
                     hasArrow: true,
                     onTap: _showUsageNotificationPicker,
@@ -1004,12 +1342,19 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
                 ],
               ),
             ),
-             const SizedBox(height: 24),
+            const SizedBox(height: 24),
 
             // URL & NOTES
             const Padding(
               padding: EdgeInsets.only(left: 12, bottom: 8),
-              child: Text('MORE DETAILS', style: TextStyle(color: Colors.grey, fontSize: 13, fontWeight: FontWeight.bold)),
+              child: Text(
+                'MORE DETAILS',
+                style: TextStyle(
+                  color: Colors.grey,
+                  fontSize: 13,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
             ),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
@@ -1020,9 +1365,16 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                   const Padding(
+                  const Padding(
                     padding: EdgeInsets.symmetric(vertical: 8),
-                    child: Text('Website', style: TextStyle(color: Colors.grey, fontSize: 13, fontWeight: FontWeight.bold)),
+                    child: Text(
+                      'Website',
+                      style: TextStyle(
+                        color: Colors.grey,
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
                   ),
                   TextFormField(
                     controller: _urlController,
@@ -1037,7 +1389,14 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
                   const Divider(height: 1, color: Color(0xFF2C2C2E)),
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 8),
-                    child: Text('Notes', style: TextStyle(color: Colors.grey, fontSize: 13, fontWeight: FontWeight.bold)),
+                    child: Text(
+                      'Notes',
+                      style: TextStyle(
+                        color: Colors.grey,
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
                   ),
                   TextFormField(
                     controller: _notesController,
@@ -1061,7 +1420,13 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
     );
   }
 
-  Widget _buildRowItem(String title, {String? trailingText, Widget? trailing, bool hasArrow = false, VoidCallback? onTap}) {
+  Widget _buildRowItem(
+    String title, {
+    String? trailingText,
+    Widget? trailing,
+    bool hasArrow = false,
+    VoidCallback? onTap,
+  }) {
     return Bounceable(
       onTap: onTap,
       scaleFactor: 0.98,
@@ -1070,20 +1435,29 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(title, style: const TextStyle(color: Colors.white, fontSize: 16)),
+            Text(
+              title,
+              style: const TextStyle(color: Colors.white, fontSize: 16),
+            ),
             Row(
               children: [
                 if (trailingText != null)
-                  Text(trailingText, style: const TextStyle(color: Colors.grey, fontSize: 16)),
-                if (trailing != null)
-                  trailing,
+                  Text(
+                    trailingText,
+                    style: const TextStyle(color: Colors.grey, fontSize: 16),
+                  ),
+                if (trailing != null) trailing,
                 if (hasArrow)
                   const Padding(
                     padding: EdgeInsets.only(left: 8.0),
-                    child: Icon(Icons.chevron_right, color: Colors.grey, size: 20),
+                    child: Icon(
+                      Icons.chevron_right,
+                      color: Colors.grey,
+                      size: 20,
+                    ),
                   ),
               ],
-            )
+            ),
           ],
         ),
       ),
@@ -1091,6 +1465,11 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
   }
 
   Widget _buildDivider() {
-    return const Divider(height: 1, color: Color(0xFF2C2C2E), indent: 16, endIndent: 16);
+    return const Divider(
+      height: 1,
+      color: Color(0xFF2C2C2E),
+      indent: 16,
+      endIndent: 16,
+    );
   }
 }

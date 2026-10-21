@@ -17,6 +17,7 @@ class SubscriptionAdapter extends TypeAdapter<Subscription> {
       for (int i = 0; i < numOfFields; i++) reader.readByte(): reader.read(),
     };
     return Subscription(
+      priceEffectiveFrom: fields[26] as DateTime?,
       id: fields[0] as String,
       name: fields[1] as String,
       amount: fields[2] as double,
@@ -35,12 +36,18 @@ class SubscriptionAdapter extends TypeAdapter<Subscription> {
       iconCodePoint: fields[15] as int?,
       colorValue: fields[16] as int?,
       imagePath: fields[17] as String?,
-      isDeleted: fields[18] as bool,
-      recurrenceFrequency: fields[19] as int,
-      recurrencePeriod: fields[20] as String,
+      isDeleted: fields[18] as bool? ?? false,
+      recurrenceFrequency: fields[19] as int? ?? 1,
+      recurrencePeriod:
+          fields[20] as String? ??
+          ((fields[4] as BillingCycle) == BillingCycle.weekly
+              ? 'Week'
+              : (fields[4] as BillingCycle) == BillingCycle.yearly
+              ? 'Year'
+              : 'Month'),
       startDate: fields[21] as DateTime?,
       usageNotificationFrequency: fields[23] as String?,
-      renewalReminderDays: fields[24] as int,
+      renewalReminderDays: fields[24] as int? ?? 1,
       priceHistory: (fields[25] as List?)?.cast<PriceRecord>(),
     );
   }
@@ -48,7 +55,7 @@ class SubscriptionAdapter extends TypeAdapter<Subscription> {
   @override
   void write(BinaryWriter writer, Subscription obj) {
     writer
-      ..writeByte(25)
+      ..writeByte(26)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -98,7 +105,9 @@ class SubscriptionAdapter extends TypeAdapter<Subscription> {
       ..writeByte(24)
       ..write(obj.renewalReminderDays)
       ..writeByte(25)
-      ..write(obj.priceHistory);
+      ..write(obj.priceHistory)
+      ..writeByte(26)
+      ..write(obj.priceEffectiveFrom);
   }
 
   @override

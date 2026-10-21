@@ -4,7 +4,6 @@ import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_mlkit_document_scanner/google_mlkit_document_scanner.dart';
-import 'package:intl/intl.dart';
 
 import '../../../core/constants/theme.dart';
 import '../data/service_repository.dart';
@@ -15,10 +14,12 @@ class SubscriptionSelectionScreen extends ConsumerStatefulWidget {
   const SubscriptionSelectionScreen({super.key});
 
   @override
-  ConsumerState<SubscriptionSelectionScreen> createState() => _SubscriptionSelectionScreenState();
+  ConsumerState<SubscriptionSelectionScreen> createState() =>
+      _SubscriptionSelectionScreenState();
 }
 
-class _SubscriptionSelectionScreenState extends ConsumerState<SubscriptionSelectionScreen> {
+class _SubscriptionSelectionScreenState
+    extends ConsumerState<SubscriptionSelectionScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
 
@@ -42,12 +43,14 @@ class _SubscriptionSelectionScreenState extends ConsumerState<SubscriptionSelect
       },
       child: Scaffold(
         appBar: AppBar(
-          leading: TextButton(
+          leading: IconButton(
+            icon: const Icon(Icons.close, color: Colors.grey, size: 24),
             onPressed: _handleClose,
-            child: const Text('Cancel', style: TextStyle(color: Colors.grey, fontSize: 16)),
           ),
-          leadingWidth: 80,
-          title: const Text('Add Subscription', style: TextStyle(fontWeight: FontWeight.bold)),
+          title: const Text(
+            'Add Subscription',
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
           centerTitle: true,
         ),
         body: Column(
@@ -80,7 +83,9 @@ class _SubscriptionSelectionScreenState extends ConsumerState<SubscriptionSelect
                     title: 'Custom subscription',
                     subtitle: null,
                     onTap: () {
-                      context.push('/add_subscription?t=${DateTime.now().millisecondsSinceEpoch}');
+                      context.push(
+                        '/add_subscription?t=${DateTime.now().millisecondsSinceEpoch}',
+                      );
                     },
                   ),
                   const SizedBox(height: 20),
@@ -94,40 +99,58 @@ class _SubscriptionSelectionScreenState extends ConsumerState<SubscriptionSelect
                     ),
                   ),
                   const SizedBox(height: 10),
-                  ...filteredServices.map((service) => Bounceable(
-                    onTap: () {
-                      context.push(
-                        '/add_subscription?t=${DateTime.now().millisecondsSinceEpoch}', 
-                        extra: {
-                          'name': service.name,
-                          'iconCodePoint': service.iconCodePoint,
-                          'colorValue': service.colorValue,
-                        },
-                      );
-                    },
-                    child: Container(
-                      margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF1C1C1E),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: ListTile(
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                        leading: Container(
-                          width: 48,
-                          height: 48,
-                          decoration: BoxDecoration(
-                            color: service.color.withOpacity(0.2),
-                            shape: BoxShape.circle,
-                          ),
-                          alignment: Alignment.center,
-                          child: Icon(service.icon, color: service.color, size: 24),
+                  ...filteredServices.map(
+                    (service) => Bounceable(
+                      onTap: () {
+                        context.push(
+                          '/add_subscription?t=${DateTime.now().millisecondsSinceEpoch}',
+                          extra: {
+                            'name': service.name,
+                            'iconCodePoint': service.iconCodePoint,
+                            'colorValue': service.colorValue,
+                          },
+                        );
+                      },
+                      child: Container(
+                        margin: const EdgeInsets.symmetric(
+                          vertical: 6,
+                          horizontal: 8,
                         ),
-                        title: Text(service.name, style: AppTheme.subscriptionRowTitle),
-                        trailing: const Icon(Icons.chevron_right, color: Colors.grey),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF1C1C1E),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: ListTile(
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 8,
+                          ),
+                          leading: Container(
+                            width: 48,
+                            height: 48,
+                            decoration: BoxDecoration(
+                              color: service.color.withOpacity(0.2),
+                              shape: BoxShape.circle,
+                            ),
+                            alignment: Alignment.center,
+                            child: Icon(
+                              service.icon,
+                              color: service.color,
+                              size: 24,
+                            ),
+                          ),
+                          title: Text(
+                            service.name,
+                            style: AppTheme.subscriptionRowTitle,
+                          ),
+                          trailing: const Icon(
+                            Icons.chevron_right,
+                            color: Colors.grey,
+                          ),
+                        ),
                       ),
                     ),
-                  )),
+                  ),
                 ],
               ),
             ),
@@ -135,7 +158,9 @@ class _SubscriptionSelectionScreenState extends ConsumerState<SubscriptionSelect
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
                 color: Theme.of(context).scaffoldBackgroundColor,
-                border: Border(top: BorderSide(color: Colors.white.withOpacity(0.1))),
+                border: Border(
+                  top: BorderSide(color: Colors.white.withOpacity(0.1)),
+                ),
               ),
               child: TextField(
                 controller: _searchController,
@@ -163,28 +188,33 @@ class _SubscriptionSelectionScreenState extends ConsumerState<SubscriptionSelect
     try {
       // Show loading
       if (mounted) {
-         ScaffoldMessenger.of(context).showSnackBar(
-             const SnackBar(content: Text('Processing file...'), duration: Duration(seconds: 1))
-         );
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Processing file...'),
+            duration: Duration(seconds: 1),
+          ),
+        );
       }
 
-      final results = await ref.read(statementParserServiceProvider).pickAndParseFile();
+      final results = await ref
+          .read(statementParserServiceProvider)
+          .pickAndParseFile();
 
       if (mounted) {
         if (results.isNotEmpty) {
-           context.push('/detected_subscriptions', extra: results);
+          context.push('/detected_subscriptions', extra: results);
         } else {
-           ScaffoldMessenger.of(context).showSnackBar(
-               const SnackBar(content: Text('No recurring subscriptions found.'))
-           );
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('No recurring subscriptions found.')),
+          );
         }
       }
     } catch (e) {
       debugPrint('Error importing file: $e');
       if (mounted) {
-         ScaffoldMessenger.of(context).showSnackBar(
-             SnackBar(content: Text('Import failed: $e'))
-         );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Import failed: $e')));
       }
     }
   }
@@ -207,17 +237,30 @@ class _SubscriptionSelectionScreenState extends ConsumerState<SubscriptionSelect
                 children: [
                   ListTile(
                     leading: const Icon(Icons.camera_alt, color: Colors.white),
-                    title: const Text('Take a photo', style: TextStyle(color: Colors.white)),
+                    title: const Text(
+                      'Take a photo',
+                      style: TextStyle(color: Colors.white),
+                    ),
                     onTap: () async {
-                      final file = await picker.pickImage(source: ImageSource.camera);
+                      final file = await picker.pickImage(
+                        source: ImageSource.camera,
+                      );
                       if (context.mounted) Navigator.pop(context, file);
                     },
                   ),
                   ListTile(
-                    leading: const Icon(Icons.photo_library, color: Colors.white),
-                    title: const Text('Choose from gallery', style: TextStyle(color: Colors.white)),
+                    leading: const Icon(
+                      Icons.photo_library,
+                      color: Colors.white,
+                    ),
+                    title: const Text(
+                      'Choose from gallery',
+                      style: TextStyle(color: Colors.white),
+                    ),
                     onTap: () async {
-                      final file = await picker.pickImage(source: ImageSource.gallery);
+                      final file = await picker.pickImage(
+                        source: ImageSource.gallery,
+                      );
                       if (context.mounted) Navigator.pop(context, file);
                     },
                   ),
@@ -232,10 +275,7 @@ class _SubscriptionSelectionScreenState extends ConsumerState<SubscriptionSelect
         if (mounted) {
           context.push(
             '/add_subscription?t=${DateTime.now().millisecondsSinceEpoch}',
-            extra: {
-              'imagePath': image.path,
-              'shouldParse': true,
-            },
+            extra: {'imagePath': image.path, 'shouldParse': true},
           );
         }
         return;
@@ -243,30 +283,28 @@ class _SubscriptionSelectionScreenState extends ConsumerState<SubscriptionSelect
 
       // Android specific scanner
       final options = DocumentScannerOptions(
-        mode: ScannerMode.filter, 
+        mode: ScannerMode.filter,
         pageLimit: 1,
       );
-      
+
       final scanner = DocumentScanner(options: options);
       final result = await scanner.scanDocument();
-      
+      await scanner.close();
+
       if (result.images == null || result.images!.isEmpty) return;
-      
+
       if (mounted) {
         context.push(
-          '/add_subscription?t=${DateTime.now().millisecondsSinceEpoch}', 
-          extra: {
-            'imagePath': result.images!.first,
-            'shouldParse': true,
-          },
+          '/add_subscription?t=${DateTime.now().millisecondsSinceEpoch}',
+          extra: {'imagePath': result.images!.first, 'shouldParse': true},
         );
       }
     } catch (e) {
       debugPrint('Error scanning: $e');
       if (mounted) {
-         ScaffoldMessenger.of(context).showSnackBar(
-             SnackBar(content: Text('Scan failed: $e'))
-         );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Scan failed: $e')));
       }
     }
   }
@@ -289,7 +327,10 @@ class _SubscriptionSelectionScreenState extends ConsumerState<SubscriptionSelect
           borderRadius: BorderRadius.circular(20),
         ),
         child: ListTile(
-          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 8,
+          ),
           leading: Container(
             width: 48,
             height: 48,

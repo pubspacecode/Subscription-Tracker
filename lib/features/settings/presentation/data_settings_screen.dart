@@ -1,10 +1,14 @@
+import 'package:path_provider/path_provider.dart';
+import '../data/currency_provider.dart';
+import '../data/notification_settings_provider.dart';
+import '../data/exchange_rate_provider.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../../core/database/hive_service.dart';
 import '../../../../core/services/export_service.dart';
-import 'icloud_backup_screen.dart';
+import '../../../../core/notifications/notification_service.dart';
 
 class DataSettingsScreen extends ConsumerStatefulWidget {
   const DataSettingsScreen({super.key});
@@ -16,17 +20,27 @@ class DataSettingsScreen extends ConsumerStatefulWidget {
 class _DataSettingsScreenState extends ConsumerState<DataSettingsScreen> {
   bool _isExporting = false;
 
-  Future<void> _handleExport(Future<void> Function() exportFn, String label) async {
+  Rect _origin() {
+    final box = context.findRenderObject() as RenderBox?;
+    return box == null
+        ? const Rect.fromLTWH(0, 0, 1, 1)
+        : box.localToGlobal(Offset.zero) & box.size;
+  }
+
+  Future<void> _handleExport(
+    Future<void> Function() exportFn,
+    String label,
+  ) async {
     if (_isExporting) return;
-    
+
     setState(() => _isExporting = true);
     try {
       await exportFn();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error exporting $label: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Error exporting $label: $e')));
       }
     } finally {
       if (mounted) setState(() => _isExporting = false);
@@ -38,7 +52,10 @@ class _DataSettingsScreenState extends ConsumerState<DataSettingsScreen> {
     return Scaffold(
       backgroundColor: const Color(0xFF000000),
       appBar: AppBar(
-        title: const Text('Data', style: TextStyle(fontWeight: FontWeight.bold)),
+        title: const Text(
+          'Data',
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
         centerTitle: true,
         backgroundColor: Colors.transparent,
         leading: IconButton(
@@ -60,19 +77,41 @@ class _DataSettingsScreenState extends ConsumerState<DataSettingsScreen> {
                 child: Column(
                   children: [
                     ListTile(
-                      leading: const Icon(Icons.file_download, color: Colors.blue),
-                      title: const Text('Export as CSV',
-                          style: TextStyle(color: Colors.white)),
-                      onTap: () => _handleExport(() => ExportService().exportToCSV(), 'CSV'),
+                      leading: const Icon(
+                        Icons.file_download,
+                        color: Colors.blue,
+                      ),
+                      title: const Text(
+                        'Export as CSV',
+                        style: TextStyle(color: Colors.white),
+                      ),
+                      onTap: () => _handleExport(
+                        () => ExportService().exportToCSV(
+                          sharePositionOrigin: _origin(),
+                        ),
+                        'CSV',
+                      ),
                     ),
                     const Divider(
-                        height: 1, color: Color(0xFF2C2C2E), indent: 56),
+                      height: 1,
+                      color: Color(0xFF2C2C2E),
+                      indent: 56,
+                    ),
                     ListTile(
-                      leading:
-                          const Icon(Icons.picture_as_pdf, color: Colors.red),
-                      title: const Text('Export as PDF',
-                          style: TextStyle(color: Colors.white)),
-                      onTap: () => _handleExport(() => ExportService().exportToPDF(), 'PDF'),
+                      leading: const Icon(
+                        Icons.picture_as_pdf,
+                        color: Colors.red,
+                      ),
+                      title: const Text(
+                        'Export as PDF',
+                        style: TextStyle(color: Colors.white),
+                      ),
+                      onTap: () => _handleExport(
+                        () => ExportService().exportToPDF(
+                          sharePositionOrigin: _origin(),
+                        ),
+                        'PDF',
+                      ),
                     ),
                   ],
                 ),
@@ -86,18 +125,21 @@ class _DataSettingsScreenState extends ConsumerState<DataSettingsScreen> {
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: ListTile(
-                  leading:
-                      const Icon(Icons.delete_forever, color: Colors.red),
-                  title: const Text('Delete All Data',
-                      style: TextStyle(
-                          color: Colors.red, fontWeight: FontWeight.bold)),
+                  leading: const Icon(Icons.delete_forever, color: Colors.red),
+                  title: const Text(
+                    'Delete Local Data',
+                    style: TextStyle(
+                      color: Colors.red,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
                   onTap: () => _showDeleteConfirmation(context),
                 ),
               ),
               const Padding(
                 padding: EdgeInsets.all(16),
                 child: Text(
-                  'This action cannot be undone. All your subscriptions and settings will be permanently deleted.',
+                  'Deletes local records, images and preferences. Existing iCloud backups and files you shared elsewhere remain. Paid subscriptions are not cancelled.',
                   style: TextStyle(color: Colors.grey, fontSize: 13),
                   textAlign: TextAlign.center,
                 ),
@@ -108,9 +150,7 @@ class _DataSettingsScreenState extends ConsumerState<DataSettingsScreen> {
             Container(
               color: Colors.black54,
               child: const Center(
-                child: CircularProgressIndicator(
-                  color: Color(0xFF6C63FF),
-                ),
+                child: CircularProgressIndicator(color: Color(0xFF6C63FF)),
               ),
             ),
         ],
@@ -123,10 +163,12 @@ class _DataSettingsScreenState extends ConsumerState<DataSettingsScreen> {
       context: context,
       builder: (context) => AlertDialog(
         backgroundColor: const Color(0xFF1C1C1E),
-        title:
-            const Text('Delete All Data?', style: TextStyle(color: Colors.white)),
+        title: const Text(
+          'Delete Local Data?',
+          style: TextStyle(color: Colors.white),
+        ),
         content: const Text(
-          'Are you sure you want to delete all your data? This action cannot be undone.',
+          'Delete local records and preferences? This cannot be undone. To remove cloud copies, delete Subscription Tracker Backup in iCloud Drive. Store purchase access is retained.',
           style: TextStyle(color: Colors.grey),
         ),
         actions: [
@@ -139,16 +181,41 @@ class _DataSettingsScreenState extends ConsumerState<DataSettingsScreen> {
               await HiveService.subscriptionBox.clear();
               await HiveService.listsBox.clear();
               await HiveService.categoriesBox.clear();
+              await HiveService.paymentMethodsBox.clear();
+              await HiveService.spendHistoryBox.clear();
+              final billing = {
+                for (final key in [
+                  'verified_premium_entitlement',
+                  'premium_purchase_evidence',
+                ])
+                  if (HiveService.settingsBox.containsKey(key))
+                    key: HiveService.settingsBox.get(key),
+              };
+              await HiveService.settingsBox.clear();
+              await HiveService.settingsBox.putAll(billing);
+              await NotificationService().rescheduleAll([]);
+              final images = Directory(
+                '${(await getApplicationDocumentsDirectory()).path}/subscription_images',
+              );
+              if (await images.exists()) await images.delete(recursive: true);
+              final temporary = await getTemporaryDirectory();
+              await for (final entry in temporary.list()) {
+                await entry.delete(recursive: true);
+              }
+              ref.invalidate(currencyProvider);
+              ref.invalidate(notificationSettingsProvider);
+              ref.invalidate(exchangeRateProvider);
 
               if (context.mounted) {
                 Navigator.pop(context);
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('All data deleted successfully')),
+                  const SnackBar(
+                    content: Text('Local records and preferences deleted'),
+                  ),
                 );
               }
             },
-            child:
-                const Text('Delete', style: TextStyle(color: Colors.red)),
+            child: const Text('Delete', style: TextStyle(color: Colors.red)),
           ),
         ],
       ),

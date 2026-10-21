@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../../subscriptions/data/subscription_model.dart';
-import '../../../../core/constants/theme.dart';
 import '../../../../core/presentation/widgets/subscription_icon.dart';
 import '../../../settings/data/currency_provider.dart';
 

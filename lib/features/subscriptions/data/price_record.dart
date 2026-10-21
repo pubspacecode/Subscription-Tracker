@@ -12,8 +12,5 @@ class PriceRecord extends HiveObject {
   @HiveField(1)
   DateTime effectiveFrom;
 
-  PriceRecord({
-    required this.amount,
-    required this.effectiveFrom,
-  });
+  PriceRecord({required this.amount, required this.effectiveFrom});
 }

@@ -11,11 +11,11 @@ import '../../../core/database/hive_service.dart';
 import '../data/subscription_model.dart';
 import '../data/subscription_repository.dart';
 import '../../settings/data/currency_provider.dart';
+import '../../paywall/presentation/paywall_screen.dart';
 import 'filter_provider.dart';
-import '../../settings/data/category_model.dart'; // Re-added for filtering logic if needed later
-import '../../settings/data/subscription_list_model.dart'; // Re-added for filtering logic if needed later
+// Re-added for filtering logic if needed later
+// Re-added for filtering logic if needed later
 import '../../settings/data/exchange_rate_provider.dart';
-import '../../../../core/services/currency_service.dart';
 
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
@@ -40,7 +40,7 @@ class HomeScreen extends ConsumerWidget {
     final selectedCurrency = ref.watch(currencyProvider);
     final exchangeRatesAsync = ref.watch(exchangeRateProvider);
     final currencyService = ref.watch(currencyServiceProvider);
-    
+
     return Scaffold(
       backgroundColor: const Color(0xFF000000),
       appBar: AppBar(
@@ -50,46 +50,25 @@ class HomeScreen extends ConsumerWidget {
             children: [
               Text('💁‍♂️', style: TextStyle(fontSize: 24)),
               SizedBox(width: 8),
-              Text('Guide me', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 20)),
+              Text(
+                'Guide me',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 20,
+                ),
+              ),
             ],
           ),
         ),
         backgroundColor: Colors.transparent,
         centerTitle: false,
         actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 16.0),
-            child: Bounceable(
-              onTap: () {
-                context.push('/paywall');
-              },
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF8E2DE2), Color(0xFF4A00E0)],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  borderRadius: BorderRadius.circular(20),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF6C63FF).withOpacity(0.3),
-                      blurRadius: 8,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
-                ),
-                child: const Text(
-                  'Upgrade',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 14,
-                  ),
-                ),
-              ),
-            ),
+          TextButton(
+            onPressed: () => Navigator.of(
+              context,
+            ).push(MaterialPageRoute(builder: (_) => const PaywallScreen())),
+            child: const Text('Upgrade'),
           ),
         ],
       ),
@@ -99,42 +78,56 @@ class HomeScreen extends ConsumerWidget {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
           }
-          
-          final allSubscriptions = snapshot.data ?? [];
-          
+
+          final today = DateTime.now();
+          // Presentation copies expose the next occurrence without rewriting the billing anchor.
+          final allSubscriptions = (snapshot.data ?? <Subscription>[])
+              .map(
+                (s) => Subscription.fromJson(s.toJson())
+                  ..nextRenewalDate = s.isActive
+                      ? s.nextRenewalOnOrAfter(today)
+                      : s.nextRenewalDate,
+              )
+              .toList();
+
           // Apply Filters
           final subscriptions = allSubscriptions.where((sub) {
             if (!sub.isActive) return false;
-            
+
             // Filter by List
             if (filterState.selectedListNames.isNotEmpty) {
-              if (sub.listName == null || !filterState.selectedListNames.contains(sub.listName)) {
+              if (sub.listName == null ||
+                  !filterState.selectedListNames.contains(sub.listName)) {
                 return false;
               }
             }
-            
+
             // Filter by Category
             if (filterState.selectedCategories.isNotEmpty) {
               if (!filterState.selectedCategories.contains(sub.category)) {
                 return false;
               }
             }
-            
+
             return true;
           }).toList();
-          
+
           if (allSubscriptions.isEmpty) {
-             return Center(
+            return Center(
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(Icons.subscriptions_outlined, size: 64, color: Colors.grey[700]),
+                  Icon(
+                    Icons.subscriptions_outlined,
+                    size: 64,
+                    color: Colors.grey[700],
+                  ),
                   const SizedBox(height: 16),
                   Text(
                     'No subscriptions yet',
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      color: Colors.grey[500],
-                    ),
+                    style: Theme.of(
+                      context,
+                    ).textTheme.titleMedium?.copyWith(color: Colors.grey[500]),
                   ),
                   const SizedBox(height: 8),
                   ElevatedButton(
@@ -145,23 +138,23 @@ class HomeScreen extends ConsumerWidget {
               ),
             );
           }
-          
+
           // Calculate Totals
           double monthlyTotal = 0;
           double yearlyTotal = 0;
-          
+
           final rates = exchangeRatesAsync.value ?? {};
 
           for (var sub in subscriptions) {
             double amountInPreferred = currencyService.convert(
-              sub.amount, 
-              sub.currency, 
-              selectedCurrency.code, 
-              rates
+              sub.amount,
+              sub.currency,
+              selectedCurrency.code,
+              rates,
             );
 
             double monthlyCost = 0;
-            
+
             // Calculate annual cost first, then divide by 12
             double annualCost = 0;
             switch (sub.recurrencePeriod) {
@@ -191,14 +184,16 @@ class HomeScreen extends ConsumerWidget {
                     break;
                 }
             }
-            
+
             monthlyCost = annualCost / 12;
             monthlyTotal += monthlyCost;
             yearlyTotal += monthlyCost * 12;
           }
 
           // Sort by renewal date
-          subscriptions.sort((a, b) => a.nextRenewalDate.compareTo(b.nextRenewalDate));
+          subscriptions.sort(
+            (a, b) => a.nextRenewalDate.compareTo(b.nextRenewalDate),
+          );
 
           // Cancelled subscriptions (inactive, not deleted)
           final cancelledSubscriptions = allSubscriptions
@@ -207,9 +202,18 @@ class HomeScreen extends ConsumerWidget {
 
           // Find upcoming bill
           final now = DateTime.now();
-          final upcomingSubs = subscriptions.where((s) => s.isActive && (s.nextRenewalDate.isAfter(now) || isSameDay(s.nextRenewalDate, now))).toList();
+          final upcomingSubs = subscriptions
+              .where(
+                (s) =>
+                    s.isActive &&
+                    (s.nextRenewalDate.isAfter(now) ||
+                        isSameDay(s.nextRenewalDate, now)),
+              )
+              .toList();
           if (upcomingSubs.isNotEmpty) {
-             upcomingSubs.sort((a, b) => a.nextRenewalDate.compareTo(b.nextRenewalDate));
+            upcomingSubs.sort(
+              (a, b) => a.nextRenewalDate.compareTo(b.nextRenewalDate),
+            );
           }
           final nextBill = upcomingSubs.isNotEmpty ? upcomingSubs.first : null;
 
@@ -240,7 +244,9 @@ class HomeScreen extends ConsumerWidget {
                             ),
                             boxShadow: [
                               BoxShadow(
-                                color: const Color(0xFF6C63FF).withOpacity(0.25),
+                                color: const Color(
+                                  0xFF6C63FF,
+                                ).withOpacity(0.25),
                                 blurRadius: 24,
                                 offset: const Offset(0, 8),
                               ),
@@ -259,7 +265,9 @@ class HomeScreen extends ConsumerWidget {
                                     shape: BoxShape.circle,
                                     gradient: RadialGradient(
                                       colors: [
-                                        const Color(0xFF6C63FF).withOpacity(0.35),
+                                        const Color(
+                                          0xFF6C63FF,
+                                        ).withOpacity(0.35),
                                         Colors.transparent,
                                       ],
                                     ),
@@ -277,7 +285,9 @@ class HomeScreen extends ConsumerWidget {
                                     shape: BoxShape.circle,
                                     gradient: RadialGradient(
                                       colors: [
-                                        const Color(0xFF8E2DE2).withOpacity(0.2),
+                                        const Color(
+                                          0xFF8E2DE2,
+                                        ).withOpacity(0.2),
                                         Colors.transparent,
                                       ],
                                     ),
@@ -292,12 +302,15 @@ class HomeScreen extends ConsumerWidget {
                                   children: [
                                     // Row 1: label + health badge
                                     Row(
-                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceBetween,
                                       children: [
                                         Text(
                                           'Monthly Spend',
                                           style: TextStyle(
-                                            color: Colors.white.withOpacity(0.65),
+                                            color: Colors.white.withOpacity(
+                                              0.65,
+                                            ),
                                             fontSize: 13,
                                             fontWeight: FontWeight.w500,
                                             letterSpacing: 0.3,
@@ -305,11 +318,20 @@ class HomeScreen extends ConsumerWidget {
                                         ),
                                         if (nextBill != null)
                                           Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 10,
+                                              vertical: 4,
+                                            ),
                                             decoration: BoxDecoration(
-                                              color: Colors.greenAccent.withOpacity(0.12),
-                                              borderRadius: BorderRadius.circular(20),
-                                              border: Border.all(color: Colors.greenAccent.withOpacity(0.5), width: 1),
+                                              color: Colors.greenAccent
+                                                  .withOpacity(0.12),
+                                              borderRadius:
+                                                  BorderRadius.circular(20),
+                                              border: Border.all(
+                                                color: Colors.greenAccent
+                                                    .withOpacity(0.5),
+                                                width: 1,
+                                              ),
                                             ),
                                             child: Row(
                                               mainAxisSize: MainAxisSize.min,
@@ -317,10 +339,12 @@ class HomeScreen extends ConsumerWidget {
                                                 Container(
                                                   width: 6,
                                                   height: 6,
-                                                  decoration: const BoxDecoration(
-                                                    color: Colors.greenAccent,
-                                                    shape: BoxShape.circle,
-                                                  ),
+                                                  decoration:
+                                                      const BoxDecoration(
+                                                        color:
+                                                            Colors.greenAccent,
+                                                        shape: BoxShape.circle,
+                                                      ),
                                                 ),
                                                 const SizedBox(width: 5),
                                                 Text(
@@ -339,14 +363,17 @@ class HomeScreen extends ConsumerWidget {
                                     const SizedBox(height: 8),
                                     // Row 2: big monthly amount + /mo
                                     Row(
-                                      crossAxisAlignment: CrossAxisAlignment.end,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.end,
                                       children: [
                                         Expanded(
                                           child: FittedBox(
                                             fit: BoxFit.scaleDown,
                                             alignment: Alignment.centerLeft,
                                             child: Text(
-                                              NumberFormat.simpleCurrency(name: selectedCurrency.code).format(monthlyTotal),
+                                              NumberFormat.simpleCurrency(
+                                                name: selectedCurrency.code,
+                                              ).format(monthlyTotal),
                                               style: const TextStyle(
                                                 fontSize: 42,
                                                 fontWeight: FontWeight.bold,
@@ -357,11 +384,16 @@ class HomeScreen extends ConsumerWidget {
                                           ),
                                         ),
                                         Padding(
-                                          padding: const EdgeInsets.only(bottom: 6, left: 4),
+                                          padding: const EdgeInsets.only(
+                                            bottom: 6,
+                                            left: 4,
+                                          ),
                                           child: Text(
                                             '/mo',
                                             style: TextStyle(
-                                              color: Colors.white.withOpacity(0.5),
+                                              color: Colors.white.withOpacity(
+                                                0.5,
+                                              ),
                                               fontSize: 14,
                                               fontWeight: FontWeight.w500,
                                             ),
@@ -392,29 +424,40 @@ class HomeScreen extends ConsumerWidget {
                                           // Upcoming bill chip
                                           Expanded(
                                             child: Column(
-                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
                                               children: [
                                                 // Line 1: Name · Date
                                                 RichText(
                                                   maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
                                                   text: TextSpan(
                                                     children: [
                                                       TextSpan(
-                                                        text: nextBill != null ? nextBill.name : 'No bills',
+                                                        text: nextBill != null
+                                                            ? nextBill.name
+                                                            : 'No bills',
                                                         style: const TextStyle(
                                                           color: Colors.white,
-                                                          fontWeight: FontWeight.bold,
+                                                          fontWeight:
+                                                              FontWeight.bold,
                                                           fontSize: 13,
                                                         ),
                                                       ),
                                                       if (nextBill != null)
                                                         TextSpan(
-                                                          text: '  ·  ${_formatDate(nextBill.nextRenewalDate)}',
+                                                          text:
+                                                              '  ·  ${_formatDate(nextBill.nextRenewalDate)}',
                                                           style: TextStyle(
-                                                            color: Colors.white.withOpacity(0.5),
+                                                            color: Colors.white
+                                                                .withOpacity(
+                                                                  0.5,
+                                                                ),
                                                             fontSize: 11,
-                                                            fontWeight: FontWeight.normal,
+                                                            fontWeight:
+                                                                FontWeight
+                                                                    .normal,
                                                           ),
                                                         ),
                                                     ],
@@ -427,21 +470,42 @@ class HomeScreen extends ConsumerWidget {
                                                     children: [
                                                       if (nextBill != null)
                                                         TextSpan(
-                                                          text: NumberFormat.simpleCurrency(name: selectedCurrency.code).format(
-                                                            currencyService.convert(nextBill.amount, nextBill.currency, selectedCurrency.code, rates),
-                                                          ),
-                                                          style: const TextStyle(
-                                                            color: Colors.white,
-                                                            fontSize: 13,
-                                                            fontWeight: FontWeight.w600,
-                                                          ),
+                                                          text:
+                                                              NumberFormat.simpleCurrency(
+                                                                name:
+                                                                    selectedCurrency
+                                                                        .code,
+                                                              ).format(
+                                                                currencyService.convert(
+                                                                  nextBill
+                                                                      .amount,
+                                                                  nextBill
+                                                                      .currency,
+                                                                  selectedCurrency
+                                                                      .code,
+                                                                  rates,
+                                                                ),
+                                                              ),
+                                                          style:
+                                                              const TextStyle(
+                                                                color: Colors
+                                                                    .white,
+                                                                fontSize: 13,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w600,
+                                                              ),
                                                         ),
                                                       TextSpan(
-                                                        text: nextBill != null ? '  next bill' : '—',
+                                                        text: nextBill != null
+                                                            ? '  next bill'
+                                                            : '—',
                                                         style: TextStyle(
-                                                          color: Colors.white.withOpacity(0.4),
+                                                          color: Colors.white
+                                                              .withOpacity(0.4),
                                                           fontSize: 11,
-                                                          fontWeight: FontWeight.normal,
+                                                          fontWeight:
+                                                              FontWeight.normal,
                                                         ),
                                                       ),
                                                     ],
@@ -453,13 +517,18 @@ class HomeScreen extends ConsumerWidget {
                                           // Vertical divider
                                           Container(
                                             width: 1,
-                                            color: Colors.white.withOpacity(0.1),
-                                            margin: const EdgeInsets.symmetric(horizontal: 14),
+                                            color: Colors.white.withOpacity(
+                                              0.1,
+                                            ),
+                                            margin: const EdgeInsets.symmetric(
+                                              horizontal: 14,
+                                            ),
                                           ),
                                           // Renewals this week chip
                                           Expanded(
                                             child: Column(
-                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
                                               children: [
                                                 Text(
                                                   '$renewalsThisWeek renewals',
@@ -473,7 +542,8 @@ class HomeScreen extends ConsumerWidget {
                                                 Text(
                                                   'due this week',
                                                   style: TextStyle(
-                                                    color: Colors.white.withOpacity(0.5),
+                                                    color: Colors.white
+                                                        .withOpacity(0.5),
                                                     fontSize: 11,
                                                   ),
                                                 ),
@@ -498,10 +568,11 @@ class HomeScreen extends ConsumerWidget {
                           Flexible(
                             child: Text(
                               'Your Subscriptions',
-                              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                                color: Colors.white,
-                                fontWeight: FontWeight.bold,
-                              ),
+                              style: Theme.of(context).textTheme.titleMedium
+                                  ?.copyWith(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.bold,
+                                  ),
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
@@ -509,26 +580,35 @@ class HomeScreen extends ConsumerWidget {
                           GestureDetector(
                             onTap: () => _showFilterSheet(context, ref),
                             child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
                               decoration: BoxDecoration(
-                                color: filterState.hasFilters ? Colors.purple : const Color(0xFF2C2C2E),
+                                color: filterState.hasFilters
+                                    ? Colors.purple
+                                    : const Color(0xFF2C2C2E),
                                 borderRadius: BorderRadius.circular(20),
                               ),
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Icon(
-                                    Icons.filter_list, 
-                                    color: filterState.hasFilters ? Colors.white : Colors.grey, 
-                                    size: 16
+                                    Icons.filter_list,
+                                    color: filterState.hasFilters
+                                        ? Colors.white
+                                        : Colors.grey,
+                                    size: 16,
                                   ),
                                   const SizedBox(width: 4),
                                   Text(
-                                    'Filter', 
+                                    'Filter',
                                     style: TextStyle(
-                                      color: filterState.hasFilters ? Colors.white : Colors.grey, 
-                                      fontWeight: FontWeight.bold
-                                    )
+                                      color: filterState.hasFilters
+                                          ? Colors.white
+                                          : Colors.grey,
+                                      fontWeight: FontWeight.bold,
+                                    ),
                                   ),
                                 ],
                               ),
@@ -541,23 +621,30 @@ class HomeScreen extends ConsumerWidget {
                 ),
               ),
               if (subscriptions.isEmpty && allSubscriptions.isNotEmpty)
-                 SliverToBoxAdapter(
-                   child: Padding(
-                     padding: const EdgeInsets.all(32.0),
-                     child: Center(child: Text('No subscriptions match your filters', style: TextStyle(color: Colors.grey[600]))),
-                   ),
-                 ),
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.all(32.0),
+                    child: Center(
+                      child: Text(
+                        'No subscriptions match your filters',
+                        style: TextStyle(color: Colors.grey[600]),
+                      ),
+                    ),
+                  ),
+                ),
               SliverList(
-                delegate: SliverChildBuilderDelegate(
-                  (context, index) {
-                    final sub = subscriptions[index];
-                   // This is where the ListTile is rendered
+                delegate: SliverChildBuilderDelegate((context, index) {
+                  final sub = subscriptions[index];
+                  // This is where the ListTile is rendered
                   return Bounceable(
                     onTap: () {
                       context.push('/subscription_details', extra: sub);
                     },
                     child: Container(
-                      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
+                      margin: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 5,
+                      ),
                       decoration: BoxDecoration(
                         color: const Color(0xFF1C1C1E),
                         borderRadius: BorderRadius.circular(18),
@@ -570,7 +657,10 @@ class HomeScreen extends ConsumerWidget {
                         ],
                       ),
                       child: ListTile(
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 6,
+                        ),
                         leading: SubscriptionIcon(
                           name: sub.name,
                           iconCodePoint: sub.iconCodePoint,
@@ -578,30 +668,42 @@ class HomeScreen extends ConsumerWidget {
                           imagePath: sub.imagePath,
                           size: 34,
                         ),
-                        title: Text(sub.name, style: AppTheme.subscriptionRowTitle),
+                        title: Text(
+                          sub.name,
+                          style: AppTheme.subscriptionRowTitle,
+                        ),
                         subtitle: Text(
                           '${sub.recurrenceFrequency > 1 ? 'Every ${sub.recurrenceFrequency} ' : ''}${sub.recurrencePeriod}s • Next: ${DateFormat('MMM dd').format(sub.nextRenewalDate)}',
                           style: AppTheme.subscriptionRowSubtitle,
                         ),
                         trailing: Text(
-                          NumberFormat.simpleCurrency(name: selectedCurrency.code).format(
-                            currencyService.convert(sub.amount, sub.currency, selectedCurrency.code, rates)
+                          NumberFormat.simpleCurrency(
+                            name: selectedCurrency.code,
+                          ).format(
+                            currencyService.convert(
+                              sub.amount,
+                              sub.currency,
+                              selectedCurrency.code,
+                              rates,
+                            ),
                           ),
                           style: AppTheme.subscriptionRowAmount,
                         ),
                       ),
                     ),
                   );
-                  },
-                  childCount: subscriptions.length,
-                ),
+                }, childCount: subscriptions.length),
               ),
               // ── Cancelled Services Section ──────────────────────────────
-              if (cancelledSubscriptions.isNotEmpty) ...
-              [
+              if (cancelledSubscriptions.isNotEmpty) ...[
                 SliverToBoxAdapter(
                   child: Padding(
-                    padding: const EdgeInsets.only(left: 16, right: 16, top: 24, bottom: 8),
+                    padding: const EdgeInsets.only(
+                      left: 16,
+                      right: 16,
+                      top: 24,
+                      bottom: 8,
+                    ),
                     child: Text(
                       'CANCELLED SERVICES',
                       style: TextStyle(
@@ -614,51 +716,66 @@ class HomeScreen extends ConsumerWidget {
                   ),
                 ),
                 SliverList(
-                  delegate: SliverChildBuilderDelegate(
-                    (context, index) {
-                      final sub = cancelledSubscriptions[index];
-                      return Opacity(
-                        opacity: 0.5,
-                        child: Bounceable(
-                          onTap: () {
-                            context.push('/subscription_details', extra: sub);
-                          },
-                          child: Container(
-                            margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF1C1C1E),
-                              borderRadius: BorderRadius.circular(18),
+                  delegate: SliverChildBuilderDelegate((context, index) {
+                    final sub = cancelledSubscriptions[index];
+                    return Opacity(
+                      opacity: 0.5,
+                      child: Bounceable(
+                        onTap: () {
+                          context.push('/subscription_details', extra: sub);
+                        },
+                        child: Container(
+                          margin: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF1C1C1E),
+                            borderRadius: BorderRadius.circular(18),
+                          ),
+                          child: ListTile(
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 6,
                             ),
-                            child: ListTile(
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                              leading: SubscriptionIcon(
-                                name: sub.name,
-                                iconCodePoint: sub.iconCodePoint,
-                                colorValue: sub.colorValue,
-                                imagePath: sub.imagePath,
-                                size: 34,
-                              ),
-                              title: Text(sub.name, style: AppTheme.subscriptionRowTitle),
-                              subtitle: Text(
-                                'Cancelled',
-                                style: AppTheme.subscriptionRowSubtitle,
-                              ),
-                              trailing: Text(
-                                NumberFormat.simpleCurrency(name: selectedCurrency.code).format(
-                                  currencyService.convert(sub.amount, sub.currency, selectedCurrency.code, rates)
+                            leading: SubscriptionIcon(
+                              name: sub.name,
+                              iconCodePoint: sub.iconCodePoint,
+                              colorValue: sub.colorValue,
+                              imagePath: sub.imagePath,
+                              size: 34,
+                            ),
+                            title: Text(
+                              sub.name,
+                              style: AppTheme.subscriptionRowTitle,
+                            ),
+                            subtitle: Text(
+                              'Cancelled',
+                              style: AppTheme.subscriptionRowSubtitle,
+                            ),
+                            trailing: Text(
+                              NumberFormat.simpleCurrency(
+                                name: selectedCurrency.code,
+                              ).format(
+                                currencyService.convert(
+                                  sub.amount,
+                                  sub.currency,
+                                  selectedCurrency.code,
+                                  rates,
                                 ),
-                                style: AppTheme.subscriptionRowAmount,
                               ),
+                              style: AppTheme.subscriptionRowAmount,
                             ),
                           ),
                         ),
-                      );
-                    },
-                    childCount: cancelledSubscriptions.length,
-                  ),
+                      ),
+                    );
+                  }, childCount: cancelledSubscriptions.length),
                 ),
               ],
-              const SliverPadding(padding: EdgeInsets.only(bottom: 80)), // Space for FAB
+              const SliverPadding(
+                padding: EdgeInsets.only(bottom: 80),
+              ), // Space for FAB
             ],
           );
         },
@@ -677,7 +794,9 @@ class HomeScreen extends ConsumerWidget {
 
   String _formatDate(DateTime date) {
     final now = DateTime.now();
-    final difference = date.difference(DateTime(now.year, now.month, now.day)).inDays;
+    final difference = date
+        .difference(DateTime(now.year, now.month, now.day))
+        .inDays;
 
     if (difference == 0) {
       return 'Today';
@@ -698,10 +817,15 @@ class FilterBottomSheet extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     var boxList = HiveService.listsBox;
     var boxCategory = HiveService.categoriesBox;
-    
+
     // Safety check if boxes are not open, though they should be
     if (!boxList.isOpen || !boxCategory.isOpen) {
-       return const SizedBox(height: 200, child: Center(child: Text('Loading...', style: TextStyle(color: Colors.white))));
+      return const SizedBox(
+        height: 200,
+        child: Center(
+          child: Text('Loading...', style: TextStyle(color: Colors.white)),
+        ),
+      );
     }
 
     final lists = boxList.values.toList();
@@ -719,71 +843,101 @@ class FilterBottomSheet extends ConsumerWidget {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text('Filter Subscriptions', style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold)),
+                const Text(
+                  'Filter Subscriptions',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
                 if (filterState.hasFilters)
                   TextButton(
                     onPressed: () => notifier.clearAll(),
-                    child: const Text('Reset', style: TextStyle(color: Colors.purple)),
+                    child: const Text(
+                      'Reset',
+                      style: TextStyle(color: Colors.purple),
+                    ),
                   ),
               ],
             ),
             const SizedBox(height: 24),
-            
+
             // Lists Section
-            const Text('Lists', style: TextStyle(color: Colors.grey, fontSize: 14)),
+            const Text(
+              'Lists',
+              style: TextStyle(color: Colors.grey, fontSize: 14),
+            ),
             const SizedBox(height: 12),
             Wrap(
               spacing: 8,
               children: lists.map((list) {
-                final isSelected = filterState.selectedListNames.contains(list.name);
+                final isSelected = filterState.selectedListNames.contains(
+                  list.name,
+                );
                 return FilterChip(
                   label: Text(list.name),
                   selected: isSelected,
                   onSelected: (_) => notifier.toggleList(list.name),
                   backgroundColor: const Color(0xFF2C2C2E),
                   selectedColor: Colors.purple,
-                  labelStyle: TextStyle(color: isSelected ? Colors.white : Colors.white70),
+                  labelStyle: TextStyle(
+                    color: isSelected ? Colors.white : Colors.white70,
+                  ),
                   checkmarkColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide.none),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(20),
+                    side: BorderSide.none,
+                  ),
                 );
               }).toList(),
             ),
-            
+
             const SizedBox(height: 24),
-            
+
             // Categories Section
-            const Text('Categories', style: TextStyle(color: Colors.grey, fontSize: 14)),
+            const Text(
+              'Categories',
+              style: TextStyle(color: Colors.grey, fontSize: 14),
+            ),
             const SizedBox(height: 12),
             Wrap(
               spacing: 8,
               children: categories.map((cat) {
-                final isSelected = filterState.selectedCategories.contains(cat.name);
+                final isSelected = filterState.selectedCategories.contains(
+                  cat.name,
+                );
                 return FilterChip(
                   label: Text(cat.name),
                   selected: isSelected,
                   onSelected: (_) => notifier.toggleCategory(cat.name),
                   backgroundColor: const Color(0xFF2C2C2E),
                   selectedColor: Colors.purple,
-                  labelStyle: TextStyle(color: isSelected ? Colors.white : Colors.white70),
+                  labelStyle: TextStyle(
+                    color: isSelected ? Colors.white : Colors.white70,
+                  ),
                   checkmarkColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide.none),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(20),
+                    side: BorderSide.none,
+                  ),
                 );
               }).toList(),
             ),
-            
+
             const SizedBox(height: 32),
-                        SizedBox(
+            SizedBox(
+              width: double.infinity,
+              child: PrimaryButton(
+                onPressed: () {
+                  Navigator.pop(context);
+                },
+                text: 'Apply Filters',
+                backgroundColor: const Color(0xFF2C2C2E),
+                borderColor: const Color(0xFF6C63FF),
                 width: double.infinity,
-                child: PrimaryButton(
-                  onPressed: () {
-                    Navigator.pop(context);
-                  },
-                  text: 'Apply Filters',
-                  backgroundColor: const Color(0xFF2C2C2E), 
-                  borderColor: const Color(0xFF6C63FF),
-                  width: double.infinity,
-                ),
               ),
+            ),
             const SizedBox(height: 16),
           ],
         ),

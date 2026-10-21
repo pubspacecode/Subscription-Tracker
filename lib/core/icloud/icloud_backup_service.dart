@@ -1,19 +1,11 @@
+import 'backup_store.dart';
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/foundation.dart';
-import 'package:hive_flutter/hive_flutter.dart';
 import 'package:icloud_storage/icloud_storage.dart';
 import 'package:path_provider/path_provider.dart';
 
-import '../../features/subscriptions/data/subscription_model.dart';
-import '../../features/settings/data/subscription_list_model.dart';
-import '../../features/settings/data/category_model.dart';
-import '../../features/settings/data/payment_method_model.dart';
-import '../database/hive_service.dart';
-
 /// The iCloud container registered in the Apple Developer Portal and Xcode.
-const _containerId =
-    'iCloud.com.mb.pm.subscriptiontracker';
+const _containerId = 'iCloud.com.mb.pm.subscriptiontracker';
 
 /// The filename stored in the iCloud Documents container.
 const _backupFileName = 'subscriptions_backup.json';
@@ -27,102 +19,68 @@ class ICloudBackupService {
 
   /// Serialises all Hive data to JSON and uploads it to iCloud.
   /// Returns the [DateTime] of the backup on success.
-  Future<DateTime> backup({
-    void Function(double progress)? onProgress,
-  }) async {
-    final subs = HiveService.subscriptionBox.values.toList();
-    final lists = HiveService.listsBox.values.toList();
-    final categories = HiveService.categoriesBox.values.toList();
-    final paymentMethods = HiveService.paymentMethodsBox.values.toList();
-
-    final payload = jsonEncode({
-      'version': 3,
-      'backedUpAt': DateTime.now().toIso8601String(),
-      'subscriptions': subs.map((s) => s.toJson()).toList(),
-      'lists': lists.map((l) => l.toJson()).toList(),
-      'categories': categories.map((c) => c.toJson()).toList(),
-      'paymentMethods': paymentMethods.map((p) => p.toJson()).toList(),
-    });
+  Future<DateTime> backup({void Function(double progress)? onProgress}) async {
+    final payload = jsonEncode(await BackupStore.snapshot());
+    if (payload.length > 100 * 1024 * 1024) {
+      throw const FormatException(
+        'Backup exceeds 100 MB. Remove oversized images and try again.',
+      );
+    }
 
     // Write to temp file
     final dir = await getTemporaryDirectory();
     final tmpFile = File('${dir.path}/$_backupFileName');
     await tmpFile.writeAsString(payload, flush: true);
 
-    // Upload to iCloud
-    await ICloudStorage.upload(
-      containerId: _containerId,
-      filePath: tmpFile.path,
-      destinationRelativePath: _backupFileName,
-      onProgress: onProgress != null
-          ? (stream) => stream.listen((progress) => onProgress(progress))
-          : null,
-    );
+    try {
+      // Upload to iCloud
+      await ICloudStorage.upload(
+        containerId: _containerId,
+        filePath: tmpFile.path,
+        destinationRelativePath: _backupFileName,
+        onProgress: onProgress != null
+            ? (stream) => stream.listen((progress) => onProgress(progress))
+            : null,
+      );
 
-    await tmpFile.delete();
-    return DateTime.now();
+      return DateTime.now();
+    } finally {
+      if (await tmpFile.exists()) await tmpFile.delete();
+    }
   }
 
   // ─── Restore ────────────────────────────────────────────────────────────────
 
   /// Downloads the backup from iCloud and re-imports all data into Hive.
-  Future<void> restore({
-    void Function(double progress)? onProgress,
-  }) async {
+  Future<void> restore({void Function(double progress)? onProgress}) async {
     final dir = await getTemporaryDirectory();
     final localPath = '${dir.path}/$_backupFileName';
 
-    await ICloudStorage.download(
-      containerId: _containerId,
-      relativePath: _backupFileName,
-      destinationFilePath: localPath,
-      onProgress: onProgress != null
-          ? (stream) => stream.listen((progress) => onProgress(progress))
-          : null,
-    );
+    try {
+      await ICloudStorage.download(
+        containerId: _containerId,
+        relativePath: _backupFileName,
+        destinationFilePath: localPath,
+        onProgress: onProgress != null
+            ? (stream) => stream.listen((progress) => onProgress(progress))
+            : null,
+      );
 
-    final file = File(localPath);
-    if (!await file.exists()) {
-      throw Exception('Restore failed: no backup found in iCloud.');
+      final file = File(localPath);
+      if (!await file.exists()) {
+        throw Exception('Restore failed: no backup found in iCloud.');
+      }
+
+      if (await file.length() > 100 * 1024 * 1024) {
+        throw const FormatException('Backup exceeds the supported size.');
+      }
+      final raw = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+
+      await BackupStore.restore(raw);
+    } finally {
+      final tmp = File(localPath);
+      if (await tmp.exists()) await tmp.delete();
     }
-
-    final raw = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
-
-    // Clear existing data
-    await HiveService.subscriptionBox.clear();
-    await HiveService.listsBox.clear();
-    await HiveService.categoriesBox.clear();
-    await HiveService.paymentMethodsBox.clear();
-
-    // Re-import subscriptions
-    final rawSubs = raw['subscriptions'] as List<dynamic>? ?? [];
-    for (final s in rawSubs) {
-      final sub = Subscription.fromJson(s as Map<String, dynamic>);
-      await HiveService.subscriptionBox.put(sub.id, sub);
-    }
-
-    // Re-import lists
-    final rawLists = raw['lists'] as List<dynamic>? ?? [];
-    for (final l in rawLists) {
-      final list = SubscriptionList.fromJson(l as Map<String, dynamic>);
-      await HiveService.listsBox.put(list.id, list);
-    }
-
-    // Re-import categories
-    final rawCats = raw['categories'] as List<dynamic>? ?? [];
-    for (final c in rawCats) {
-      final category = CategoryModel.fromJson(c as Map<String, dynamic>);
-      await HiveService.categoriesBox.put(category.id, category);
-    }
-
-    // Re-import payment methods
-    final rawPMs = raw['paymentMethods'] as List<dynamic>? ?? [];
-    for (final p in rawPMs) {
-      final pm = PaymentMethod.fromJson(p as Map<String, dynamic>);
-      await HiveService.paymentMethodsBox.put(pm.id, pm);
-    }
-
-    await file.delete();
   }
 
   // ─── Metadata ───────────────────────────────────────────────────────────────

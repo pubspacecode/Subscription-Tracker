@@ -1,5 +1,5 @@
+import '../icloud/backup_store.dart';
 import 'package:hive_flutter/hive_flutter.dart';
-import 'package:path_provider/path_provider.dart';
 import '../../features/subscriptions/data/service_model.dart';
 import '../../features/subscriptions/data/subscription_model.dart';
 import '../../features/subscriptions/data/price_record.dart';
@@ -20,16 +20,32 @@ class HiveService {
 
   static Future<void> init() async {
     await Hive.initFlutter();
-    
+
     // Register Adapters
-    Hive.registerAdapter(SubscriptionAdapter());
-    Hive.registerAdapter(BillingCycleAdapter());
-    Hive.registerAdapter(ServiceModelAdapter());
-    Hive.registerAdapter(SubscriptionListAdapter());
-    Hive.registerAdapter(CategoryModelAdapter());
-    Hive.registerAdapter(PaymentMethodAdapter());
-    Hive.registerAdapter(PriceRecordAdapter());
-    Hive.registerAdapter(MonthlySpendRecordAdapter());
+    if (!Hive.isAdapterRegistered(SubscriptionAdapter().typeId)) {
+      Hive.registerAdapter(SubscriptionAdapter());
+    }
+    if (!Hive.isAdapterRegistered(BillingCycleAdapter().typeId)) {
+      Hive.registerAdapter(BillingCycleAdapter());
+    }
+    if (!Hive.isAdapterRegistered(ServiceModelAdapter().typeId)) {
+      Hive.registerAdapter(ServiceModelAdapter());
+    }
+    if (!Hive.isAdapterRegistered(SubscriptionListAdapter().typeId)) {
+      Hive.registerAdapter(SubscriptionListAdapter());
+    }
+    if (!Hive.isAdapterRegistered(CategoryModelAdapter().typeId)) {
+      Hive.registerAdapter(CategoryModelAdapter());
+    }
+    if (!Hive.isAdapterRegistered(PaymentMethodAdapter().typeId)) {
+      Hive.registerAdapter(PaymentMethodAdapter());
+    }
+    if (!Hive.isAdapterRegistered(PriceRecordAdapter().typeId)) {
+      Hive.registerAdapter(PriceRecordAdapter());
+    }
+    if (!Hive.isAdapterRegistered(MonthlySpendRecordAdapter().typeId)) {
+      Hive.registerAdapter(MonthlySpendRecordAdapter());
+    }
 
     // Open Boxes
     await Hive.openBox<Subscription>(subscriptionBoxName);
@@ -39,6 +55,8 @@ class HiveService {
     final categoriesBox = await Hive.openBox<CategoryModel>(categoriesBoxName);
     await Hive.openBox<PaymentMethod>(paymentMethodsBoxName);
     await Hive.openBox<MonthlySpendRecord>(spendHistoryBoxName);
+
+    await BackupStore.recover();
 
     // Seed Services if empty
     if (servicesBox.isEmpty) {
@@ -71,7 +89,7 @@ class HiveService {
 
   static Box<ServiceModel> get servicesBox =>
       Hive.box<ServiceModel>(servicesBoxName);
-  
+
   static Box<SubscriptionList> get listsBox =>
       Hive.box<SubscriptionList>(listsBoxName);
 

@@ -1,3 +1,4 @@
+import '../../paywall/data/premium_service.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import '../../../core/database/hive_service.dart';
@@ -15,6 +16,30 @@ class SubscriptionRepository {
 
   SubscriptionRepository(this._box);
 
+  void _checkLimit(Subscription incoming) {
+    if (!incoming.amount.isFinite ||
+        incoming.amount < 0 ||
+        incoming.name.trim().isEmpty ||
+        incoming.recurrenceFrequency < 1 ||
+        incoming.recurrenceFrequency > 365 ||
+        !{'Day', 'Week', 'Month', 'Year'}.contains(incoming.recurrencePeriod)) {
+      throw ArgumentError('Enter a valid name, amount and recurrence.');
+    }
+    if (!incoming.isActive || incoming.isDeleted || PremiumService().isPremium) {
+      return;
+    }
+    final existing = _box.get(incoming.id);
+    if (existing != null && existing.isActive && !existing.isDeleted) return;
+    final count = getAllSubscriptions()
+        .where((s) => s.isActive && s.id != incoming.id)
+        .length;
+    if (count >= 5) {
+      throw StateError(
+        'The free plan supports five active subscriptions. Deactivate an entry or choose Premium.',
+      );
+    }
+  }
+
   List<Subscription> getAllSubscriptions() {
     return _box.values.where((s) => !s.isDeleted).toList();
   }
@@ -24,8 +49,9 @@ class SubscriptionRepository {
   }
 
   Future<void> addSubscription(Subscription subscription) async {
+    _checkLimit(subscription);
     await _box.put(subscription.id, subscription);
-    await NotificationService().rescheduleSub(subscription);
+    await NotificationService().refreshFromStore();
     await _afterWrite();
   }
 
@@ -36,14 +62,21 @@ class SubscriptionRepository {
     if (existing != null && existing.amount != subscription.amount) {
       // Record the old price before overwriting
       final history = List<PriceRecord>.from(subscription.priceHistory ?? []);
-      history.add(PriceRecord(
-        amount: existing.amount,
-        effectiveFrom: existing.createdAt,
-      ));
+      history.add(
+        PriceRecord(
+          amount: existing.amount,
+          effectiveFrom:
+              existing.priceEffectiveFrom ??
+              existing.startDate ??
+              existing.createdAt,
+        ),
+      );
       subscription.priceHistory = history;
+      subscription.priceEffectiveFrom = DateTime.now();
     }
-    await subscription.save();
-    await NotificationService().rescheduleSub(subscription);
+    _checkLimit(subscription);
+    await _box.put(subscription.id, subscription);
+    await NotificationService().refreshFromStore();
     await _afterWrite();
   }
 
@@ -52,20 +85,23 @@ class SubscriptionRepository {
     if (subscription != null) {
       subscription.isDeleted = true;
       await subscription.save();
-      await NotificationService().cancelNotification(NotificationService().getIdFromUuid(id));
-      await NotificationService().cancelNotification((id.hashCode & 0x0FFFFFFF) | 0x10000000); // usage id
+      await NotificationService().refreshFromStore();
     }
     await _afterWrite();
   }
 
   Stream<List<Subscription>> watchSubscriptions() async* {
     yield _box.values.where((s) => !s.isDeleted).toList();
-    yield* _box.watch().map((_) => _box.values.where((s) => !s.isDeleted).toList());
+    yield* _box.watch().map(
+      (_) => _box.values.where((s) => !s.isDeleted).toList(),
+    );
   }
 
   /// Called after every write: records spend snapshot.
   Future<void> _afterWrite() async {
-    final activeSubs = _box.values.where((s) => !s.isDeleted && s.isActive).toList();
+    final activeSubs = _box.values
+        .where((s) => !s.isDeleted && s.isActive)
+        .toList();
     await SpendHistoryService.record(activeSubs);
   }
 }

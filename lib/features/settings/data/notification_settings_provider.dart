@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/database/hive_service.dart';
 import '../../../../core/notifications/notification_service.dart';
-import '../../subscriptions/data/subscription_repository.dart';
 
 class NotificationSettings {
   final bool areRenewalNotificationsEnabled;
@@ -24,15 +23,22 @@ class NotificationSettings {
     TimeOfDay? usageNotificationTime,
   }) {
     return NotificationSettings(
-      areRenewalNotificationsEnabled: areRenewalNotificationsEnabled ?? this.areRenewalNotificationsEnabled,
-      renewalNotificationTime: renewalNotificationTime ?? this.renewalNotificationTime,
-      areUsageNotificationsEnabled: areUsageNotificationsEnabled ?? this.areUsageNotificationsEnabled,
-      usageNotificationTime: usageNotificationTime ?? this.usageNotificationTime,
+      areRenewalNotificationsEnabled:
+          areRenewalNotificationsEnabled ?? this.areRenewalNotificationsEnabled,
+      renewalNotificationTime:
+          renewalNotificationTime ?? this.renewalNotificationTime,
+      areUsageNotificationsEnabled:
+          areUsageNotificationsEnabled ?? this.areUsageNotificationsEnabled,
+      usageNotificationTime:
+          usageNotificationTime ?? this.usageNotificationTime,
     );
   }
 }
 
-final notificationSettingsProvider = NotifierProvider<NotificationSettingsNotifier, NotificationSettings>(NotificationSettingsNotifier.new);
+final notificationSettingsProvider =
+    NotifierProvider<NotificationSettingsNotifier, NotificationSettings>(
+      NotificationSettingsNotifier.new,
+    );
 
 class NotificationSettingsNotifier extends Notifier<NotificationSettings> {
   static const _renewalEnabledKey = 'notifications_enabled';
@@ -45,18 +51,21 @@ class NotificationSettingsNotifier extends Notifier<NotificationSettings> {
   @override
   NotificationSettings build() {
     final box = HiveService.settingsBox;
-    
+
     final renewalEnabled = box.get(_renewalEnabledKey, defaultValue: true);
     final renewalHour = box.get(_renewalHourKey, defaultValue: 9);
     final renewalMinute = box.get(_renewalMinuteKey, defaultValue: 0);
-    
+
     final usageEnabled = box.get(_usageEnabledKey, defaultValue: false);
     final usageHour = box.get(_usageHourKey, defaultValue: 10);
     final usageMinute = box.get(_usageMinuteKey, defaultValue: 0);
 
     return NotificationSettings(
       areRenewalNotificationsEnabled: renewalEnabled,
-      renewalNotificationTime: TimeOfDay(hour: renewalHour, minute: renewalMinute),
+      renewalNotificationTime: TimeOfDay(
+        hour: renewalHour,
+        minute: renewalMinute,
+      ),
       areUsageNotificationsEnabled: usageEnabled,
       usageNotificationTime: TimeOfDay(hour: usageHour, minute: usageMinute),
     );
@@ -93,8 +102,6 @@ class NotificationSettingsNotifier extends Notifier<NotificationSettings> {
   }
 
   Future<void> _rescheduleAll() async {
-    final repository = ref.read(subscriptionRepositoryProvider);
-    final subs = repository.getAllSubscriptions();
-    await NotificationService().rescheduleAll(subs);
+    await NotificationService().refreshFromStore();
   }
 }

@@ -1,3 +1,4 @@
+import '../../analytics_engine.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -20,74 +21,16 @@ class _SpendingChartState extends ConsumerState<SpendingChart> {
   @override
   Widget build(BuildContext context) {
     if (widget.subscriptions.isEmpty) return const SizedBox.shrink();
-    
+
     final selectedCurrency = ref.watch(currencyProvider);
 
     // Calculate monthly spending for the selected months
     final now = DateTime.now();
-    final monthlyData = <int, double>{};
-    
-    // Initialize months with 0
-    for (int i = 0; i < _projectionMonths; i++) {
-       monthlyData[i] = 0;
-    }
-
-    for (var sub in widget.subscriptions) {
-      double amount = sub.amount;
-      DateTime nextDate = sub.nextRenewalDate;
-      
-      final projectionEnd = DateTime(now.year, now.month + _projectionMonths, 0);
-
-      // Project payments
-      DateTime cursor = nextDate;
-      
-      // Optimization: avoid infinite loops if something is wrong
-      int safeGuard = 0;
-      
-      while (cursor.isBefore(projectionEnd) && safeGuard < 1000) {
-           safeGuard++;
-           final monthDiff = (cursor.year - now.year) * 12 + cursor.month - now.month;
-           
-           if (monthDiff >= 0 && monthDiff < _projectionMonths) {
-              monthlyData[monthDiff] = (monthlyData[monthDiff] ?? 0) + amount;
-           }
-           
-           // Advance cursor
-           // Advance cursor
-           if (sub.recurrencePeriod == 'Day') {
-             cursor = cursor.add(Duration(days: sub.recurrenceFrequency));
-           } else if (sub.recurrencePeriod == 'Week') {
-             cursor = cursor.add(Duration(days: 7 * sub.recurrenceFrequency));
-           } else if (sub.recurrencePeriod == 'Month') {
-             // Handle month overflow gracefully
-             int newMonth = cursor.month + sub.recurrenceFrequency;
-             int newYear = cursor.year + (newMonth - 1) ~/ 12;
-             newMonth = (newMonth - 1) % 12 + 1;
-             
-             // Handle day clamping (e.g. Jan 31 + 1 month -> Feb 28)
-             int newDay = cursor.day;
-             final daysInNewMonth = DateTime(newYear, newMonth + 1, 0).day;
-             if (newDay > daysInNewMonth) newDay = daysInNewMonth;
-             
-             cursor = DateTime(newYear, newMonth, newDay, cursor.hour, cursor.minute);
-           } else if (sub.recurrencePeriod == 'Year') {
-             cursor = DateTime(cursor.year + sub.recurrenceFrequency, cursor.month, cursor.day);
-           } else {
-             // Fallback
-             switch (sub.billingCycle) {
-               case BillingCycle.weekly:
-                 cursor = cursor.add(const Duration(days: 7));
-                 break;
-               case BillingCycle.monthly:
-                 cursor = DateTime(cursor.year, cursor.month + 1, cursor.day);
-                 break;
-               case BillingCycle.yearly:
-                 cursor = DateTime(cursor.year + 1, cursor.month, cursor.day);
-                 break;
-             }
-           }
-      }
-    }
+    final monthlyData = AnalyticsEngine.projectedMonths(
+      widget.subscriptions,
+      now,
+      _projectionMonths,
+    );
 
     // Find max value for Y-axis
     double maxY = 0;
@@ -141,7 +84,9 @@ class _SpendingChartState extends ConsumerState<SpendingChart> {
                     getTooltipColor: (_) => Colors.purple,
                     getTooltipItem: (group, groupIndex, rod, rodIndex) {
                       return BarTooltipItem(
-                        NumberFormat.simpleCurrency(name: selectedCurrency.code).format(rod.toY),
+                        NumberFormat.simpleCurrency(
+                          name: selectedCurrency.code,
+                        ).format(rod.toY),
                         const TextStyle(
                           color: Colors.white,
                           fontWeight: FontWeight.bold,
@@ -157,26 +102,39 @@ class _SpendingChartState extends ConsumerState<SpendingChart> {
                       showTitles: true,
                       getTitlesWidget: (value, meta) {
                         final index = value.toInt();
-                        if (index < 0 || index >= _projectionMonths) return const SizedBox.shrink();
-                        
+                        if (index < 0 || index >= _projectionMonths) {
+                          return const SizedBox.shrink();
+                        }
+
                         // Show fewer labels if 12 months
-                        if (_projectionMonths == 12 && index % 2 != 0) return const SizedBox.shrink();
+                        if (_projectionMonths == 12 && index % 2 != 0) {
+                          return const SizedBox.shrink();
+                        }
 
                         final date = DateTime(now.year, now.month + index, 1);
                         return Padding(
                           padding: const EdgeInsets.only(top: 8.0),
                           child: Text(
                             DateFormat('MMM').format(date),
-                            style: const TextStyle(color: Colors.grey, fontSize: 10),
+                            style: const TextStyle(
+                              color: Colors.grey,
+                              fontSize: 10,
+                            ),
                           ),
                         );
                       },
                       reservedSize: 30,
                     ),
                   ),
-                  leftTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                  topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                  rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                  leftTitles: const AxisTitles(
+                    sideTitles: SideTitles(showTitles: false),
+                  ),
+                  topTitles: const AxisTitles(
+                    sideTitles: SideTitles(showTitles: false),
+                  ),
+                  rightTitles: const AxisTitles(
+                    sideTitles: SideTitles(showTitles: false),
+                  ),
                 ),
                 gridData: FlGridData(
                   show: true,
@@ -184,8 +142,11 @@ class _SpendingChartState extends ConsumerState<SpendingChart> {
                   horizontalInterval: maxY / 5,
                   getDrawingHorizontalLine: (value) {
                     return FlLine(
-                      color: Colors.white.withOpacity(0.1),
+                      color: Colors.white.withOpacity(
+                        0.05,
+                      ), // Softer grid lines
                       strokeWidth: 1,
+                      dashArray: [5, 5], // Modern dashed lines
                     );
                   },
                 ),
@@ -196,13 +157,24 @@ class _SpendingChartState extends ConsumerState<SpendingChart> {
                     barRods: [
                       BarChartRodData(
                         toY: monthlyData[index] ?? 0,
-                        color: Colors.purple,
-                        width: _projectionMonths == 12 ? 10 : 16, // Thinner bars for year view
-                        borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
+                        gradient: const LinearGradient(
+                          // Sleek gradient bar
+                          colors: [Color(0xFF9D4EDD), Color(0xFF48CAE4)],
+                          begin: Alignment.bottomCenter,
+                          end: Alignment.topCenter,
+                        ),
+                        width: _projectionMonths == 12
+                            ? 12
+                            : 20, // Slightly thicker bars
+                        borderRadius: BorderRadius.circular(
+                          6,
+                        ), // Fully rounded corners
                         backDrawRodData: BackgroundBarChartRodData(
                           show: true,
                           toY: maxY,
-                          color: Colors.white.withOpacity(0.05),
+                          color: Colors.white.withOpacity(
+                            0.03,
+                          ), // Subtle background track
                         ),
                       ),
                     ],

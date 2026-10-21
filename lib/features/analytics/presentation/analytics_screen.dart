@@ -1,3 +1,6 @@
+import '../../subscriptions/data/price_record.dart';
+import '../../settings/data/currency_provider.dart';
+import '../../settings/data/exchange_rate_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../subscriptions/data/subscription_repository.dart';
@@ -37,8 +40,9 @@ class AnalyticsScreen extends ConsumerWidget {
           }
 
           final subscriptions = snapshot.data ?? [];
-          final activeSubscriptions =
-              subscriptions.where((s) => s.isActive).toList();
+          final activeSubscriptions = subscriptions
+              .where((s) => s.isActive)
+              .toList();
 
           if (activeSubscriptions.isEmpty) {
             return Center(
@@ -61,7 +65,36 @@ class AnalyticsScreen extends ConsumerWidget {
             );
           }
 
-          final engine = AnalyticsEngine(activeSubscriptions);
+          final target = ref.watch(currencyProvider).code;
+          final rates =
+              ref.watch(exchangeRateProvider).value ?? <String, double>{};
+          final service = ref.watch(currencyServiceProvider);
+          final normalized = activeSubscriptions
+              .map(
+                (s) => Subscription.fromJson(s.toJson())
+                  ..amount = service.convert(
+                    s.amount,
+                    s.currency,
+                    target,
+                    rates,
+                  )
+                  ..currency = target
+                  ..priceHistory = s.priceHistory
+                      ?.map(
+                        (p) => PriceRecord(
+                          amount: service.convert(
+                            p.amount,
+                            s.currency,
+                            target,
+                            rates,
+                          ),
+                          effectiveFrom: p.effectiveFrom,
+                        ),
+                      )
+                      .toList(),
+              )
+              .toList();
+          final engine = AnalyticsEngine(normalized);
 
           return SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
@@ -85,7 +118,7 @@ class AnalyticsScreen extends ConsumerWidget {
                   subtitle: _trendSubtitle(engine),
                 ),
                 const SizedBox(height: 12),
-                SpendingChart(subscriptions: activeSubscriptions),
+                SpendingChart(subscriptions: normalized),
                 const SizedBox(height: 24),
 
                 // ── 4. Renewal Calendar ───────────────────────────────────
@@ -106,7 +139,7 @@ class AnalyticsScreen extends ConsumerWidget {
                   subtitle: 'Swipe to switch views',
                 ),
                 const SizedBox(height: 12),
-                BreakdownPager(subscriptions: activeSubscriptions),
+                BreakdownPager(subscriptions: normalized),
                 const SizedBox(height: 24),
 
                 // ── 7. Subscription Age ───────────────────────────────────
@@ -130,7 +163,7 @@ class AnalyticsScreen extends ConsumerWidget {
                   subtitle: 'Ways to optimise your spending',
                 ),
                 const SizedBox(height: 12),
-                OpportunitiesCard(subscriptions: activeSubscriptions),
+                OpportunitiesCard(subscriptions: normalized),
               ],
             ),
           );

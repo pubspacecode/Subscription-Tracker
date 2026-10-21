@@ -1,3 +1,6 @@
+import 'dart:convert';
+import '../../../core/database/hive_service.dart';
+import '../../../core/services/currency_service.dart';
 import 'package:hive/hive.dart';
 import '../../subscriptions/data/subscription_model.dart';
 import '../../analytics/analytics_engine.dart';
@@ -15,26 +18,51 @@ class SpendHistoryService {
   static Future<void> record(List<Subscription> allActiveSubs) async {
     final now = DateTime.now();
     final key = '${now.year}-${now.month.toString().padLeft(2, '0')}';
-    final total = allActiveSubs.fold(
-      0.0,
-      (sum, s) => sum + AnalyticsEngine.monthlyOf(s),
-    );
+    final cached = HiveService.settingsBox.get('exchange_rates_USD');
+    final rates = cached is String
+        ? Map<String, double>.from(jsonDecode(cached))
+        : <String, double>{};
+    double total;
+    try {
+      total = allActiveSubs.fold(
+        0.0,
+        (sum, s) =>
+            sum +
+            CurrencyService().convert(
+              AnalyticsEngine.monthlyOf(s),
+              s.currency,
+              'USD',
+              rates,
+            ),
+      );
+    } catch (_) {
+      return;
+    }
 
     final existing = _box.get(key);
     if (existing != null) {
+      existing.currency = 'USD';
       existing.totalSpend = total;
       existing.recordedAt = now;
       await existing.save();
     } else {
       await _box.put(
         key,
-        MonthlySpendRecord(monthKey: key, totalSpend: total, recordedAt: now),
+        MonthlySpendRecord(
+          currency: 'USD',
+          monthKey: key,
+          totalSpend: total,
+          recordedAt: now,
+        ),
       );
     }
   }
 
   /// Returns the monthly spend for a given month key ("YYYY-MM"), or null.
-  static double? spendFor(String monthKey) => _box.get(monthKey)?.totalSpend;
+  static double? spendFor(String monthKey) =>
+      _box.get(monthKey)?.currency == 'USD'
+      ? _box.get(monthKey)?.totalSpend
+      : null;
 
   /// Returns all stored records sorted oldest→newest.
   static List<MonthlySpendRecord> allRecords() {

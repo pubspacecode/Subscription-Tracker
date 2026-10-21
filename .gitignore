@@ -66,3 +66,11 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Server dependencies and privileged release credentials
+server/node_modules/
+server/.env*
+server/secrets/
+*.p8
+.release-tools/
+!server/.env.example

@@ -1,4 +1,3 @@
-import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:google_mlkit_entity_extraction/google_mlkit_entity_extraction.dart';
@@ -56,11 +55,11 @@ class SubscriptionParserService {
          final transactions = _statementParserService.parseText(text);
          // Heuristic: If we find at least 2 transactions, likely a statement
          if (transactions.length >= 2) {
-             debugPrint('Detected potential statement with ${transactions.length} transactions');
+
              detectedSubscriptions = _statementParserService.analyzeRecurrence(transactions);
          }
       } catch (e) {
-        debugPrint('Statement check failed: $e');
+
       }
 
       String? foundAmount;
@@ -89,8 +88,8 @@ class SubscriptionParserService {
                 if (dt.year > 2000 && dt.year < 2100) {
                    foundDate = dt;
                    // If date is in the past, assume next year (for renewals)
-                   if (foundDate!.isBefore(DateTime.now())) {
-                      foundDate = DateTime(foundDate!.year + 1, foundDate!.month, foundDate!.day);
+                   if (foundDate.isBefore(DateTime.now())) {
+                      foundDate = DateTime(foundDate.year + 1, foundDate.month, foundDate.day);
                    }
                 }
               } catch (e) {
@@ -100,7 +99,7 @@ class SubscriptionParserService {
           }
         }
       } catch (e) {
-        debugPrint('Entity Extraction failed: $e');
+
       } finally {
         await extractor.close();
       }
@@ -155,12 +154,12 @@ class SubscriptionParserService {
              
              if (month > 0 && month <= 12 && day > 0 && day <= 31) {
                 foundDate = DateTime(p3, month, day);
-                if (foundDate!.isBefore(DateTime.now())) {
-                    foundDate = DateTime(foundDate!.year + 1, foundDate!.month, foundDate!.day);
+                if (foundDate.isBefore(DateTime.now())) {
+                    foundDate = DateTime(foundDate.year + 1, foundDate.month, foundDate.day);
                 }
              }
           } catch (e) {
-             debugPrint('Date parse error: $e');
+
           }
       }
 
@@ -190,7 +189,7 @@ class SubscriptionParserService {
       );
 
     } catch (e) {
-      debugPrint('Parsing failed: $e');
+
       return ParsedSubscriptionData(); // Return empty on error
     }
   }

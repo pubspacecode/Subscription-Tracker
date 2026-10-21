@@ -1,17 +1,19 @@
-import 'dart:io';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../data/currency_provider.dart';
+import '../data/notification_settings_provider.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../../../core/icloud/icloud_backup_service.dart';
 
-class ICloudBackupScreen extends StatefulWidget {
+class ICloudBackupScreen extends ConsumerStatefulWidget {
   const ICloudBackupScreen({super.key});
 
   @override
-  State<ICloudBackupScreen> createState() => _ICloudBackupScreenState();
+  ConsumerState<ICloudBackupScreen> createState() => _ICloudBackupScreenState();
 }
 
-class _ICloudBackupScreenState extends State<ICloudBackupScreen> {
+class _ICloudBackupScreenState extends ConsumerState<ICloudBackupScreen> {
   DateTime? _lastBackupDate;
   bool _loadingDate = true;
   bool _backing = false;
@@ -26,19 +28,32 @@ class _ICloudBackupScreenState extends State<ICloudBackupScreen> {
 
   Future<void> _loadLastBackup() async {
     final date = await ICloudBackupService().lastBackupDate();
-    if (mounted) setState(() { _lastBackupDate = date; _loadingDate = false; });
+    if (mounted) {
+      setState(() {
+        _lastBackupDate = date;
+        _loadingDate = false;
+      });
+    }
   }
 
   // ─── Backup ────────────────────────────────────────────────────────────────
 
   Future<void> _doBackup() async {
-    setState(() { _backing = true; _progress = 0; });
+    setState(() {
+      _backing = true;
+      _progress = 0;
+    });
     try {
       final date = await ICloudBackupService().backup(
-        onProgress: (p) { if (mounted) setState(() => _progress = p); },
+        onProgress: (p) {
+          if (mounted) setState(() => _progress = p);
+        },
       );
       if (mounted) {
-        setState(() { _lastBackupDate = date; _backing = false; });
+        setState(() {
+          _lastBackupDate = date;
+          _backing = false;
+        });
         _showSnack('Backup complete ✓', isError: false);
       }
     } catch (e) {
@@ -57,7 +72,7 @@ class _ICloudBackupScreenState extends State<ICloudBackupScreen> {
       builder: (ctx) => CupertinoAlertDialog(
         title: const Text('Restore from iCloud?'),
         content: const Text(
-          'This will replace ALL current data with the iCloud backup. This cannot be undone.',
+          'This replaces local records and preferences with your backup. Store purchases are managed separately. A failed restore keeps your existing records.',
         ),
         actions: [
           CupertinoDialogAction(
@@ -75,13 +90,20 @@ class _ICloudBackupScreenState extends State<ICloudBackupScreen> {
     );
     if (confirmed != true) return;
 
-    setState(() { _restoring = true; _progress = 0; });
+    setState(() {
+      _restoring = true;
+      _progress = 0;
+    });
     try {
       await ICloudBackupService().restore(
-        onProgress: (p) { if (mounted) setState(() => _progress = p); },
+        onProgress: (p) {
+          if (mounted) setState(() => _progress = p);
+        },
       );
       if (mounted) {
         setState(() => _restoring = false);
+        ref.invalidate(currencyProvider);
+        ref.invalidate(notificationSettingsProvider);
         _showSnack('Restore complete ✓', isError: false);
       }
     } catch (e) {
@@ -93,36 +115,48 @@ class _ICloudBackupScreenState extends State<ICloudBackupScreen> {
   }
 
   void _showSnack(String msg, {required bool isError}) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Row(
-        children: [
-          Icon(
-            isError ? Icons.error_outline_rounded : Icons.check_circle_outline_rounded,
-            color: Colors.white,
-            size: 20,
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              msg,
-              style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w500),
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Row(
+          children: [
+            Icon(
+              isError
+                  ? Icons.error_outline_rounded
+                  : Icons.check_circle_outline_rounded,
+              color: Colors.white,
+              size: 20,
             ),
-          ),
-        ],
-      ),
-      backgroundColor: isError ? Colors.red.shade900 : const Color(0xFF1C1C1E),
-      behavior: SnackBarBehavior.floating,
-      margin: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-      duration: const Duration(seconds: 4),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(
-          color: isError ? Colors.red.withOpacity(0.3) : const Color(0xFF6C63FF).withOpacity(0.3),
-          width: 1,
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                msg,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ],
         ),
+        backgroundColor: isError
+            ? Colors.red.shade900
+            : const Color(0xFF1C1C1E),
+        behavior: SnackBarBehavior.floating,
+        margin: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+        duration: const Duration(seconds: 4),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(
+            color: isError
+                ? Colors.red.withOpacity(0.3)
+                : const Color(0xFF6C63FF).withOpacity(0.3),
+            width: 1,
+          ),
+        ),
+        elevation: 0,
       ),
-      elevation: 0,
-    ));
+    );
   }
 
   // ─── Helpers ───────────────────────────────────────────────────────────────
@@ -177,36 +211,48 @@ class _ICloudBackupScreenState extends State<ICloudBackupScreen> {
                           color: const Color(0xFF6C63FF).withOpacity(0.15),
                           borderRadius: BorderRadius.circular(14),
                           border: Border.all(
-                              color: const Color(0xFF6C63FF).withOpacity(0.4),
-                              width: 1),
+                            color: const Color(0xFF6C63FF).withOpacity(0.4),
+                            width: 1,
+                          ),
                         ),
-                        child: const Icon(Icons.cloud_done_rounded,
-                            color: Color(0xFF6C63FF), size: 28),
+                        child: const Icon(
+                          Icons.cloud_done_rounded,
+                          color: Color(0xFF6C63FF),
+                          size: 28,
+                        ),
                       ),
                       const SizedBox(width: 14),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text('iCloud Backup',
-                                style: TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 16)),
+                            const Text(
+                              'iCloud Backup',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 16,
+                              ),
+                            ),
                             const SizedBox(height: 3),
                             _loadingDate
-                                ? const Text('Checking...',
+                                ? const Text(
+                                    'Checking...',
                                     style: TextStyle(
-                                        color: Colors.grey, fontSize: 13))
+                                      color: Colors.grey,
+                                      fontSize: 13,
+                                    ),
+                                  )
                                 : Text(
                                     _lastBackupDate == null
                                         ? 'No backup found'
                                         : 'Last backup: ${_fmtDate(_lastBackupDate!)}',
                                     style: TextStyle(
-                                        color: _lastBackupDate == null
-                                            ? Colors.grey
-                                            : Colors.greenAccent,
-                                        fontSize: 13),
+                                      color: _lastBackupDate == null
+                                          ? Colors.grey
+                                          : Colors.greenAccent,
+                                      fontSize: 13,
+                                    ),
                                   ),
                           ],
                         ),
@@ -226,7 +272,9 @@ class _ICloudBackupScreenState extends State<ICloudBackupScreen> {
                     Text(
                       _backing ? 'Backing up…' : 'Restoring…',
                       style: TextStyle(
-                          color: Colors.white.withOpacity(0.5), fontSize: 12),
+                        color: Colors.white.withOpacity(0.5),
+                        fontSize: 12,
+                      ),
                     ),
                   ],
                 ],
@@ -272,12 +320,20 @@ class _ICloudBackupScreenState extends State<ICloudBackupScreen> {
               children: [
                 const Row(
                   children: [
-                    Icon(Icons.info_outline_rounded,
-                        color: Colors.grey, size: 16),
+                    Icon(
+                      Icons.info_outline_rounded,
+                      color: Colors.grey,
+                      size: 16,
+                    ),
                     SizedBox(width: 6),
-                    Text('How it works',
-                        style:
-                            TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+                    Text(
+                      'How it works',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                   ],
                 ),
                 const SizedBox(height: 10),
@@ -292,14 +348,20 @@ class _ICloudBackupScreenState extends State<ICloudBackupScreen> {
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text('• ',
-                            style:
-                                TextStyle(color: Colors.grey, fontSize: 13)),
+                        const Text(
+                          '• ',
+                          style: TextStyle(color: Colors.grey, fontSize: 13),
+                        ),
                         Expanded(
-                            child: Text(t,
-                                style: const TextStyle(
-                                    color: Colors.grey, fontSize: 13,
-                                    height: 1.4))),
+                          child: Text(
+                            t,
+                            style: const TextStyle(
+                              color: Colors.grey,
+                              fontSize: 13,
+                              height: 1.4,
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -349,8 +411,7 @@ class _ActionTile extends StatelessWidget {
           decoration: BoxDecoration(
             color: const Color(0xFF1C1C1E),
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-                color: iconColor.withOpacity(0.25), width: 1),
+            border: Border.all(color: iconColor.withOpacity(0.25), width: 1),
           ),
           child: Row(
             children: [
@@ -360,28 +421,37 @@ class _ActionTile extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(title,
-                        style: TextStyle(
-                            color: titleColor,
-                            fontWeight: FontWeight.w600,
-                            fontSize: 15)),
+                    Text(
+                      title,
+                      style: TextStyle(
+                        color: titleColor,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 15,
+                      ),
+                    ),
                     const SizedBox(height: 2),
-                    Text(subtitle,
-                        style: const TextStyle(
-                            color: Colors.grey, fontSize: 12)),
+                    Text(
+                      subtitle,
+                      style: const TextStyle(color: Colors.grey, fontSize: 12),
+                    ),
                   ],
                 ),
               ),
               if (loading)
                 const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Color(0xFF6C63FF)))
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Color(0xFF6C63FF),
+                  ),
+                )
               else
-                Icon(Icons.chevron_right_rounded,
-                    color: Colors.white.withOpacity(0.3), size: 20),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  color: Colors.white.withOpacity(0.3),
+                  size: 20,
+                ),
             ],
           ),
         ),

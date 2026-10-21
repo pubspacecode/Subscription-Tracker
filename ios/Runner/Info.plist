@@ -46,11 +46,11 @@
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>This app needs camera access to scan documents for subscription details.</string>
+	<string>Take subscription photos and scan documents for subscription details.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>This app needs photo library access to pick images for subscription icons.</string>
 	<key>NSUserNotificationUsageDescription</key>
-	<string>Subscription Tracker uses notifications to remind you before your subscriptions renew so you're never caught off guard.</string>
+	<string>Receive reminders about upcoming renewal dates and periodically review your subscriptions.</string>
 	<key>NSUbiquitousContainers</key>
 	<dict>
 		<key>iCloud.com.mb.pm.subscriptiontracker</key>
@@ -61,6 +61,27 @@
 			<string>Subscription Tracker Backup</string>
 			<key>NSUbiquitousContainerSupportedFolderLevels</key>
 			<string>One</string>
+		</dict>
+	</dict>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleApplication</key>
+			<array>
+				<dict>
+					<key>UISceneClassName</key>
+					<string>UIWindowScene</string>
+					<key>UISceneConfigurationName</key>
+					<string>flutter</string>
+					<key>UISceneDelegateClassName</key>
+					<string>$(PRODUCT_MODULE_NAME).SceneDelegate</string>
+					<key>UISceneStoryboardFile</key>
+					<string>Main</string>
+				</dict>
+			</array>
 		</dict>
 	</dict>
 </dict>

@@ -46,8 +46,10 @@ class SubscriptionAgeCard extends ConsumerWidget {
                 ),
               ),
               child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 5,
+                ),
                 decoration: BoxDecoration(
                   color: Colors.white.withOpacity(0.08),
                   borderRadius: BorderRadius.circular(20),
@@ -102,8 +104,7 @@ class SubscriptionAgeCard extends ConsumerWidget {
                         ),
                         const Spacer(),
                         if (index == 0)
-                          const Text('🏆',
-                              style: TextStyle(fontSize: 14)),
+                          const Text('🏆', style: TextStyle(fontSize: 14)),
                       ],
                     ),
                     const SizedBox(height: 8),
@@ -120,10 +121,7 @@ class SubscriptionAgeCard extends ConsumerWidget {
                     const SizedBox(height: 2),
                     Text(
                       age.ageLabel,
-                      style: TextStyle(
-                        color: Colors.grey[400],
-                        fontSize: 11,
-                      ),
+                      style: TextStyle(color: Colors.grey[400], fontSize: 11),
                     ),
                     const SizedBox(height: 8),
                     // Progress bar
@@ -140,11 +138,8 @@ class SubscriptionAgeCard extends ConsumerWidget {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      '${fmt.format(age.lifetimeSpend)} lifetime',
-                      style: TextStyle(
-                        color: Colors.grey[400],
-                        fontSize: 10,
-                      ),
+                      '${fmt.format(age.lifetimeSpend)} estimated lifetime',
+                      style: TextStyle(color: Colors.grey[400], fontSize: 10),
                     ),
                   ],
                 ),
@@ -165,8 +160,7 @@ class _AgeDetailContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final totalLifetime =
-        ages.fold(0.0, (sum, a) => sum + a.lifetimeSpend);
+    final totalLifetime = ages.fold(0.0, (sum, a) => sum + a.lifetimeSpend);
 
     return Column(
       children: [
@@ -279,8 +273,9 @@ class _AgeDetailContent extends StatelessWidget {
                   child: LinearProgressIndicator(
                     value: (pct / 100).clamp(0.0, 1.0),
                     backgroundColor: Colors.white.withOpacity(0.08),
-                    valueColor:
-                        const AlwaysStoppedAnimation<Color>(Colors.purple),
+                    valueColor: const AlwaysStoppedAnimation<Color>(
+                      Colors.purple,
+                    ),
                     minHeight: 4,
                   ),
                 ),

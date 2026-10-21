@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../../subscriptions/data/subscription_model.dart';
-import '../../../../core/constants/theme.dart';
 import '../../../settings/data/currency_provider.dart';
 
 class ListBreakdown extends ConsumerStatefulWidget {
@@ -67,27 +66,34 @@ class _ListBreakdownState extends ConsumerState<ListBreakdown> {
     final sortedEntries = listTotals.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
 
-    // Colors for the chart
+    // Vibrant modern colors
     final List<Color> colors = [
-      Colors.indigo,
-      Colors.pink,
-      Colors.cyan,
-      Colors.amber,
-      Colors.lightGreen,
-      Colors.deepOrange,
-      Colors.blueGrey,
+      const Color(0xFFF72585), // Neon Pink
+      const Color(0xFF7209B7), // Deep Purple
+      const Color(0xFF3A0CA3), // Indigo
+      const Color(0xFF4361EE), // Royal Blue
+      const Color(0xFF4CC9F0), // Sky Blue
+      const Color(0xFF06D6A0), // Mint Green
+      const Color(0xFFFFD166), // Soft Yellow
     ];
 
     return Container(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
         color: const Color(0xFF1C1C1E),
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(28),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.3),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
       ),
       child: Column(
         children: [
           SizedBox(
-            height: 200,
+            height: 220,
             child: PieChart(
               PieChartData(
                 pieTouchData: PieTouchData(
@@ -104,32 +110,33 @@ class _ListBreakdownState extends ConsumerState<ListBreakdown> {
                   },
                 ),
                 borderData: FlBorderData(show: false),
-                sectionsSpace: 0,
-                centerSpaceRadius: 40,
+                sectionsSpace: 2, // Slight gap for modern look
+                centerSpaceRadius: 50, // Larger center for thicker doughnut
                 sections: List.generate(sortedEntries.length, (i) {
                   final entry = sortedEntries[i];
                   final isTouched = i == touchedIndex;
-                  final fontSize = isTouched ? 16.0 : 0.0; // Hide text if not touched to avoid clutter
-                  final radius = isTouched ? 60.0 : 50.0;
+                  final fontSize = isTouched ? 16.0 : 12.0;
+                  final radius = isTouched ? 45.0 : 35.0; // Thicker ring
                   final percentage = (entry.value / totalMonthly * 100).toStringAsFixed(1);
                   final color = colors[i % colors.length];
 
                   return PieChartSectionData(
                     color: color,
                     value: entry.value,
-                    title: '${percentage}%',
+                    title: isTouched ? '${percentage}%' : '', // Only show text on touch
                     radius: radius,
                     titleStyle: TextStyle(
                       fontSize: fontSize,
                       fontWeight: FontWeight.bold,
                       color: Colors.white,
+                      shadows: isTouched ? [const Shadow(color: Colors.black54, blurRadius: 4)] : null,
                     ),
                   );
                 }),
               ),
             ),
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 32),
           // Legend
           Column(
             children: List.generate(sortedEntries.length, (i) {
@@ -138,31 +145,46 @@ class _ListBreakdownState extends ConsumerState<ListBreakdown> {
               final percentage = (entry.value / totalMonthly * 100).toStringAsFixed(1);
 
               return Padding(
-                padding: const EdgeInsets.only(bottom: 8.0),
+                padding: const EdgeInsets.only(bottom: 12.0),
                 child: Row(
                   children: [
                     Container(
-                      width: 12,
-                      height: 12,
+                      width: 16,
+                      height: 16,
                       decoration: BoxDecoration(
                         color: color,
-                        shape: BoxShape.circle,
+                        borderRadius: BorderRadius.circular(6), // Pill shape
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Text(
-                      entry.key,
-                      style: const TextStyle(color: Colors.white, fontSize: 13),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      flex: 2,
+                      child: Text(
+                        entry.key,
+                        style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w500),
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                     const Spacer(),
-                    Text(
-                      '$percentage%',
-                      style: TextStyle(color: Colors.grey[400], fontSize: 12),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.05),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        '$percentage%',
+                        style: TextStyle(color: Colors.grey[400], fontSize: 12, fontWeight: FontWeight.bold),
+                      ),
                     ),
-                    const SizedBox(width: 8),
-                    Text(
-                      NumberFormat.simpleCurrency(name: ref.watch(currencyProvider).code).format(entry.value),
-                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                    const SizedBox(width: 12),
+                    SizedBox(
+                      width: 80,
+                      child: Text(
+                        NumberFormat.simpleCurrency(name: ref.watch(currencyProvider).code).format(entry.value),
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
+                        textAlign: TextAlign.right,
+                      ),
                     ),
                   ],
                 ),

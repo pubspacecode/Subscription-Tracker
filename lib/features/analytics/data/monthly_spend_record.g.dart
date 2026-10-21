@@ -17,6 +17,7 @@ class MonthlySpendRecordAdapter extends TypeAdapter<MonthlySpendRecord> {
       for (int i = 0; i < numOfFields; i++) reader.readByte(): reader.read(),
     };
     return MonthlySpendRecord(
+      currency: fields[3] as String?,
       monthKey: fields[0] as String,
       totalSpend: fields[1] as double,
       recordedAt: fields[2] as DateTime,
@@ -26,13 +27,15 @@ class MonthlySpendRecordAdapter extends TypeAdapter<MonthlySpendRecord> {
   @override
   void write(BinaryWriter writer, MonthlySpendRecord obj) {
     writer
-      ..writeByte(3)
+      ..writeByte(4)
       ..writeByte(0)
       ..write(obj.monthKey)
       ..writeByte(1)
       ..write(obj.totalSpend)
       ..writeByte(2)
-      ..write(obj.recordedAt);
+      ..write(obj.recordedAt)
+      ..writeByte(3)
+      ..write(obj.currency);
   }
 
   @override

@@ -6,8 +6,6 @@
 	<array>
 		<string>iCloud.com.mb.pm.subscriptiontracker</string>
 	</array>
-	<key>com.apple.developer.icloud-extended-share-access</key>
-	<array/>
 	<key>com.apple.developer.icloud-services</key>
 	<array>
 		<string>CloudDocuments</string>

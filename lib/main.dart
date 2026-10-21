@@ -1,3 +1,6 @@
+import 'core/presentation/currency_guard.dart';
+import 'features/onboarding/presentation/launch_flow.dart';
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -23,21 +26,47 @@ import 'features/subscriptions/presentation/subscription_details_screen.dart';
 import 'features/subscriptions/data/subscription_model.dart';
 
 import 'features/paywall/presentation/paywall_screen.dart';
+import 'features/paywall/data/premium_service.dart';
 
 import 'features/subscriptions/presentation/billing_history_screen.dart';
 import 'features/subscriptions/presentation/detected_subscriptions_screen.dart';
 import 'features/subscriptions/application/statement_parser_service.dart';
 import 'features/subscriptions/presentation/guide_screen.dart';
 
-
 import 'package:intl/date_symbol_data_local.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initializeDateFormatting();
-  await HiveService.init();
-  await NotificationService().init();
-
+  try {
+    await HiveService.init();
+  } catch (_) {
+    runApp(
+      MaterialApp(
+        theme: AppTheme.darkTheme,
+        home: Scaffold(
+          body: SafeArea(
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Text(
+                      'Your local records could not be opened. Free some device storage and retry. Your data has not been reset.',
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                  FilledButton(onPressed: main, child: const Text('Retry')),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    return;
+  }
   runApp(const ProviderScope(child: SubscriptionTrackerApp()));
 }
 
@@ -57,8 +86,7 @@ final _router = GoRouter(
             GoRoute(
               path: '/',
               builder: (context, state) => const HomeScreen(),
-              routes: [
-              ],
+              routes: [],
             ),
           ],
         ),
@@ -95,7 +123,8 @@ final _router = GoRouter(
                 ),
                 GoRoute(
                   path: 'notifications',
-                  builder: (context, state) => const NotificationSettingsScreen(),
+                  builder: (context, state) =>
+                      const NotificationSettingsScreen(),
                 ),
                 GoRoute(
                   path: 'payment_methods',
@@ -110,6 +139,15 @@ final _router = GoRouter(
           ],
         ),
       ],
+    ),
+    GoRoute(
+      path: '/welcome',
+      parentNavigatorKey: _rootNavigatorKey,
+      builder: (context, state) => OnboardingScreen(
+        onComplete: () async {
+          context.pop();
+        },
+      ),
     ),
     GoRoute(
       path: '/subscription_details',
@@ -132,7 +170,7 @@ final _router = GoRouter(
       parentNavigatorKey: _rootNavigatorKey,
       pageBuilder: (context, state) {
         final extra = state.extra as Map<String, dynamic>?;
-        
+
         final initialName = extra?['name'] as String?;
         final initialIconCodePoint = extra?['iconCodePoint'] as int?;
         final initialColorValue = extra?['colorValue'] as int?;
@@ -141,7 +179,7 @@ final _router = GoRouter(
         final initialNextRenewalDate = extra?['nextRenewalDate'] as DateTime?;
         final subscription = extra?['subscription'] as Subscription?;
         final shouldParse = extra?['shouldParse'] as bool? ?? false;
-        
+
         return AppTransitions.slideUpPage(
           key: state.pageKey,
           child: AddSubscriptionScreen(
@@ -196,16 +234,79 @@ final _router = GoRouter(
   ],
 );
 
-class SubscriptionTrackerApp extends ConsumerWidget {
+class SubscriptionTrackerApp extends StatefulWidget {
   const SubscriptionTrackerApp({super.key});
+  @override
+  State<SubscriptionTrackerApp> createState() => _AppState();
+}
+
+class _AppState extends State<SubscriptionTrackerApp>
+    with WidgetsBindingObserver {
+  bool _launchReady = false;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    NotificationService().tappedSubscription.addListener(_notificationTapped);
+    unawaited(_refresh());
+  }
+
+  Future<void> _refresh() async {
+    try {
+      await NotificationService().init();
+      await NotificationService().updateTimeZone();
+      await NotificationService().refreshFromStore();
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _notificationTapped(),
+      );
+    } catch (_) {
+      NotificationService().warning.value =
+          'Reminders are unavailable. Check notification settings and try again.';
+    }
+    await PremiumService().init();
+  }
+
+  void _notificationTapped() {
+    final id = NotificationService().tappedSubscription.value;
+    if (id == null || !mounted || !_launchReady) return;
+    NotificationService().tappedSubscription.value = null;
+    final sub = HiveService.subscriptionBox.get(id);
+    if (sub != null && !sub.isDeleted) {
+      _router.push('/subscription_details', extra: sub);
+    } else {
+      _router.go('/calendar');
+    }
+  }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return MaterialApp.router(
-      title: 'Subscription Tracker',
-      theme: AppTheme.darkTheme,
-      routerConfig: _router,
-      debugShowCheckedModeBanner: false,
-    );
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_refresh());
   }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    NotificationService().tappedSubscription.removeListener(
+      _notificationTapped,
+    );
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => MaterialApp.router(
+    title: 'Subscription Tracker',
+    theme: AppTheme.darkTheme,
+    routerConfig: _router,
+    builder: (context, child) => LaunchFlow(
+      completed: HiveService.settingsBox.get(onboardingCompletedKey) == true,
+      saveCompletion: () =>
+          HiveService.settingsBox.put(onboardingCompletedKey, true),
+      onReady: () {
+        _launchReady = true;
+        _notificationTapped();
+      },
+      child: CurrencyGuard(router: _router, child: child!),
+    ),
+    debugShowCheckedModeBanner: false,
+  );
 }

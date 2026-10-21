@@ -1,0 +1,7 @@
+node_modules
+.env*
+*.p8
+*credentials*.json
+
+secrets/
+!.env.example

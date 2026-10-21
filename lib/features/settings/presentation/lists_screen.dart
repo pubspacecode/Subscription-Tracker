@@ -1,3 +1,4 @@
+import 'package:subscription_tracker/core/presentation/app_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -194,7 +195,7 @@ class _ListsScreenState extends ConsumerState<ListsScreen> {
                                borderRadius: BorderRadius.circular(8),
                              ),
                              child: sub.iconCodePoint != null 
-                                 ? Icon(IconData(sub.iconCodePoint!, fontFamily: 'MaterialIcons'), color: Colors.white, size: 20)
+                                 ? Icon(AppIcons.fromCodePoint(sub.iconCodePoint!), color: Colors.white, size: 20)
                                  : Center(child: Text(sub.name[0], style: const TextStyle(color: Colors.white))),
                            ),
                            const SizedBox(width: 12),

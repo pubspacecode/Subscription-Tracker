@@ -1,293 +1,299 @@
+import '../scheduling/recurrence.dart';
+import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:timezone/data/latest_all.dart' as tz;
+import 'package:flutter_timezone/flutter_timezone.dart';
+import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
-
-import 'notification_channels.dart';
-import 'notification_styles.dart';
 import '../database/hive_service.dart';
 import '../../features/subscriptions/data/subscription_model.dart';
+import 'notification_channels.dart';
+import 'reminder_plan.dart';
+
+abstract interface class NotificationScheduler {
+  Future<void> zonedSchedule({
+    required int id,
+    required String? title,
+    required String? body,
+    required tz.TZDateTime scheduledDate,
+    required NotificationDetails notificationDetails,
+    required AndroidScheduleMode androidScheduleMode,
+    String? payload,
+    DateTimeComponents? matchDateTimeComponents,
+  });
+  Future<void> cancel(int id);
+  Future<void> cancelAll();
+}
+
+class PluginNotificationScheduler implements NotificationScheduler {
+  PluginNotificationScheduler(this.plugin);
+  final FlutterLocalNotificationsPlugin plugin;
+  @override
+  Future<void> zonedSchedule({
+    required int id,
+    required String? title,
+    required String? body,
+    required tz.TZDateTime scheduledDate,
+    required NotificationDetails notificationDetails,
+    required AndroidScheduleMode androidScheduleMode,
+    String? payload,
+    DateTimeComponents? matchDateTimeComponents,
+  }) => plugin.zonedSchedule(
+    id: id,
+    title: title,
+    body: body,
+    scheduledDate: scheduledDate,
+    notificationDetails: notificationDetails,
+    androidScheduleMode: androidScheduleMode,
+    payload: payload,
+    matchDateTimeComponents: matchDateTimeComponents,
+  );
+  @override
+  Future<void> cancel(int id) => plugin.cancel(id: id);
+  @override
+  Future<void> cancelAll() => plugin.cancelAll();
+}
 
 class NotificationService {
   static final NotificationService _instance = NotificationService._internal();
-
   factory NotificationService() => _instance;
+  NotificationService._internal() {
+    _scheduler = PluginNotificationScheduler(flutterLocalNotificationsPlugin);
+  }
+  NotificationService.forTesting(
+    this._scheduler, {
+    DateTime Function()? clock,
+    this.limit = 60,
+  }) : _clock = clock;
+  final flutterLocalNotificationsPlugin = FlutterLocalNotificationsPlugin();
+  final warning = ValueNotifier<String?>(null);
+  final tappedSubscription = ValueNotifier<String?>(null);
+  late NotificationScheduler _scheduler;
+  DateTime Function()? _clock;
+  int limit = 60;
+  bool _initialized = false;
+  Future<void> _queue = Future.value();
 
-  NotificationService._internal();
-
-  final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin =
-      FlutterLocalNotificationsPlugin();
-
-  Future<void> init() async {
-    tz.initializeTimeZones();
-
-    const AndroidInitializationSettings initializationSettingsAndroid =
-        AndroidInitializationSettings('@mipmap/ic_launcher');
-
-    // Do NOT request permission at init — we ask contextually when the
-    // user enables notifications in Settings (iOS best practice).
-    const DarwinInitializationSettings initializationSettingsDarwin =
-        DarwinInitializationSettings(
-      requestSoundPermission: false,
-      requestBadgePermission: false,
-      requestAlertPermission: false,
-    );
-
-    const InitializationSettings initializationSettings = InitializationSettings(
-      android: initializationSettingsAndroid,
-      iOS: initializationSettingsDarwin,
-      macOS: initializationSettingsDarwin,
-    );
-
+  Future<void>? _initializing;
+  Future<void> init() =>
+      _initializing ??= _initialize().catchError((Object error) {
+        _initializing = null;
+        throw error;
+      });
+  Future<void> _initialize() async {
+    if (_initialized) return;
+    tz_data.initializeTimeZones();
+    await updateTimeZone();
+    limit = Platform.isIOS ? 60 : 450;
     await flutterLocalNotificationsPlugin.initialize(
-      settings: initializationSettings,
-      onDidReceiveNotificationResponse: (NotificationResponse response) async {
-        // Handle notification tap
+      settings: const InitializationSettings(
+        android: AndroidInitializationSettings('ic_notification'),
+        iOS: DarwinInitializationSettings(
+          requestSoundPermission: false,
+          requestBadgePermission: false,
+          requestAlertPermission: false,
+        ),
+      ),
+      onDidReceiveNotificationResponse: (r) {
+        tappedSubscription.value = r.payload;
       },
     );
-
-    // Create the channel on Android
-    final androidImplementation = flutterLocalNotificationsPlugin
+    final launch = await flutterLocalNotificationsPlugin
+        .getNotificationAppLaunchDetails();
+    if (launch?.didNotificationLaunchApp == true) {
+      tappedSubscription.value = launch!.notificationResponse?.payload;
+    }
+    await flutterLocalNotificationsPlugin
         .resolvePlatformSpecificImplementation<
-            AndroidFlutterLocalNotificationsPlugin>();
-
-    await androidImplementation
+          AndroidFlutterLocalNotificationsPlugin
+        >()
         ?.createNotificationChannel(NotificationChannels.subscriptionChannel);
+    _initialized = true;
   }
 
+  Future<void> updateTimeZone() async {
+    try {
+      final zone = await FlutterTimezone.getLocalTimezone();
+      tz.setLocalLocation(tz.getLocation(zone.identifier));
+    } catch (_) {
+      /* Retain the previous zone if unavailable. */
+    }
+  }
+
+  static bool permissionGranted({
+    required bool isIOS,
+    bool? android,
+    bool? ios,
+  }) => isIOS ? (ios ?? false) : (android ?? true);
   Future<bool> requestPermissions() async {
-    // Android
-    final androidImpl = flutterLocalNotificationsPlugin
-        .resolvePlatformSpecificImplementation<
-            AndroidFlutterLocalNotificationsPlugin>();
-    final androidGranted = await androidImpl?.requestNotificationsPermission();
-
-    // iOS / macOS
-    final iOSImpl = flutterLocalNotificationsPlugin
-        .resolvePlatformSpecificImplementation<
-            IOSFlutterLocalNotificationsPlugin>();
-    final iOSGranted = await iOSImpl?.requestPermissions(
-      alert: true,
-      badge: true,
-      sound: true,
-    );
-
-    return (androidGranted ?? false) || (iOSGranted ?? false);
-  }
-
-  // ─── Core scheduling ────────────────────────────────────────────────────────
-
-  Future<void> scheduleNotification({
-    required int id,
-    required String title,
-    required String body,
-    required DateTime scheduledDate,
-  }) async {
-    await flutterLocalNotificationsPlugin.zonedSchedule(
-      id: id,
-      title: title,
-      body: body,
-      scheduledDate: tz.TZDateTime.from(scheduledDate, tz.local),
-      notificationDetails: const NotificationDetails(
-        android: AndroidNotificationDetails(
-          NotificationChannels.subscriptionRemindersId,
-          NotificationChannels.subscriptionRemindersName,
-          channelDescription: NotificationChannels.subscriptionRemindersDescription,
-          importance: Importance.max,
-          priority: Priority.high,
-        ),
-        iOS: DarwinNotificationDetails(),
-      ),
-      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-      matchDateTimeComponents: DateTimeComponents.time,
-    );
-  }
-
-  // ─── Per-subscription scheduling ────────────────────────────────────────────
-  
-  /// Helper to get current global notification settings
-  Map<String, dynamic> _getGlobalSettings() {
-    final box = HiveService.settingsBox;
-    return {
-      'renewalEnabled': box.get('notifications_enabled', defaultValue: true),
-      'renewalHour': box.get('notification_time_hour', defaultValue: 9),
-      'renewalMinute': box.get('notification_time_minute', defaultValue: 0),
-      'usageEnabled': box.get('usage_notifications_enabled', defaultValue: false),
-      'usageHour': box.get('usage_notification_time_hour', defaultValue: 10),
-      'usageMinute': box.get('usage_notification_time_minute', defaultValue: 0),
-    };
-  }
-
-  /// Schedules a renewal reminder for [sub] if `reminderEnabled` is true.
-  /// Uses global renewal time and sub's specific day offset.
-  Future<void> scheduleRenewalNotification(Subscription sub) async {
-    final global = _getGlobalSettings();
-    if (!sub.reminderEnabled || !global['renewalEnabled']) {
-      await cancelNotification(_renewalId(sub.id));
-      return;
-    }
-
-    // Target date = renewal date minus the user's preferred offset (e.g., 0 for same day, 1 for 1 day before)
-    final targetDate = sub.nextRenewalDate.subtract(Duration(days: sub.renewalReminderDays));
-    
-    // Set to global alert time
-    final scheduledDate = DateTime(
-      targetDate.year,
-      targetDate.month,
-      targetDate.day,
-      global['renewalHour'],
-      global['renewalMinute'],
-    );
-
-    // If it's already in the past, don't schedule
-    if (scheduledDate.isBefore(DateTime.now())) return;
-
-    final id = _renewalId(sub.id);
-    await flutterLocalNotificationsPlugin.zonedSchedule(
-      id: id,
-      title: 'Upcoming Renewal: ${sub.name}',
-      body: 'Your ${sub.name} subscription renews soon for ${sub.currency} ${sub.amount.toStringAsFixed(2)}.',
-      scheduledDate: tz.TZDateTime.from(scheduledDate, tz.local),
-      notificationDetails: const NotificationDetails(
-        android: AndroidNotificationDetails(
-          NotificationChannels.subscriptionRemindersId,
-          NotificationChannels.subscriptionRemindersName,
-          channelDescription: NotificationChannels.subscriptionRemindersDescription,
-          importance: Importance.max,
-          priority: Priority.high,
-        ),
-        iOS: DarwinNotificationDetails(),
-      ),
-      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-    );
-  }
-
-  /// Schedules a usage reminder for [sub] based on `usageNotificationFrequency`.
-  /// Supports values like 'Every 1 day', 'Every 2 days', 'Every 1 week', etc.
-  Future<void> scheduleUsageNotification(Subscription sub) async {
-    final global = _getGlobalSettings();
-    final freq = sub.usageNotificationFrequency;
-    if (freq == null || freq.isEmpty || !global['usageEnabled']) {
-      await cancelNotification(_usageId(sub.id));
-      return;
-    }
-
-    final id = _usageId(sub.id);
-    
-    // Parse frequency: "Every X day(s)/week(s)"
-    int days = 1;
-    final parts = freq.split(' ');
-    if (parts.length >= 3) {
-      final value = int.tryParse(parts[1]) ?? 1;
-      final unit = parts[2].toLowerCase();
-      if (unit.contains('week')) {
-        days = value * 7;
-      } else {
-        days = value;
+    if (Platform.isIOS) {
+      final granted = await flutterLocalNotificationsPlugin
+          .resolvePlatformSpecificImplementation<
+            IOSFlutterLocalNotificationsPlugin
+          >()
+          ?.requestPermissions(alert: true, badge: true, sound: true);
+      if (granted == true) warning.value = null;
+      if (granted != true) {
+        warning.value =
+            'Notifications are disabled on this device. Enable them in device Settings to receive reminders.';
       }
+      return permissionGranted(isIOS: true, ios: granted);
     }
-
-    DateTime scheduledDate = DateTime.now().add(Duration(days: days));
-    scheduledDate = DateTime(
-      scheduledDate.year,
-      scheduledDate.month,
-      scheduledDate.day,
-      global['usageHour'],
-      global['usageMinute'],
-    );
-
-    await flutterLocalNotificationsPlugin.zonedSchedule(
-      id: id,
-      title: 'Using ${sub.name}?',
-      body: 'You\'re paying for ${sub.name}. Make sure you\'re getting value from it!',
-      scheduledDate: tz.TZDateTime.from(scheduledDate, tz.local),
-      notificationDetails: const NotificationDetails(
-        android: AndroidNotificationDetails(
-          NotificationChannels.subscriptionRemindersId,
-          NotificationChannels.subscriptionRemindersName,
-          channelDescription: NotificationChannels.subscriptionRemindersDescription,
-          importance: Importance.max,
-          priority: Priority.high,
-        ),
-        iOS: DarwinNotificationDetails(),
-      ),
-      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-      matchDateTimeComponents: days == 1 ? DateTimeComponents.time : null,
-    );
+    final granted = await flutterLocalNotificationsPlugin
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >()
+        ?.requestNotificationsPermission();
+    if (granted != false) warning.value = null;
+    if (granted == false) {
+      warning.value =
+          'Notifications are disabled on this device. Enable them in device Settings to receive reminders.';
+    }
+    return permissionGranted(isIOS: false, android: granted);
   }
 
-  /// Cancels and reschedules notifications for one specific sub.
-  Future<void> rescheduleSub(Subscription sub) async {
-    await cancelNotification(_renewalId(sub.id));
-    await cancelNotification(_usageId(sub.id));
-    
-    if (sub.isDeleted || !sub.isActive) return;
-
-    await scheduleRenewalNotification(sub);
-    await scheduleUsageNotification(sub);
-  }
-
-  /// Cancels and reschedules all notifications for the given active subscriptions.
-  /// Call this after any subscription add/update/delete.
-  Future<void> rescheduleAll(List<Subscription> activeSubs) async {
-    // Cancel all existing scheduled notifications
-    await flutterLocalNotificationsPlugin.cancelAll();
-
-    // Reschedule for each active sub
-    for (final sub in activeSubs) {
-      await scheduleRenewalNotification(sub);
-      await scheduleUsageNotification(sub);
+  /// A scheduling problem must not undo a successful data save.
+  Future<void> refreshFromStore() async {
+    try {
+      await rescheduleAll(HiveService.subscriptionBox.values.toList());
+      final bool enabled;
+      if (Platform.isIOS) {
+        enabled =
+            (await flutterLocalNotificationsPlugin
+                    .resolvePlatformSpecificImplementation<
+                      IOSFlutterLocalNotificationsPlugin
+                    >()
+                    ?.checkPermissions())
+                ?.isEnabled ??
+            false;
+      } else {
+        enabled =
+            await flutterLocalNotificationsPlugin
+                .resolvePlatformSpecificImplementation<
+                  AndroidFlutterLocalNotificationsPlugin
+                >()
+                ?.areNotificationsEnabled() ??
+            false;
+      }
+      warning.value = enabled
+          ? null
+          : 'Notifications are disabled on this device. Enable them in device Settings to receive reminders.';
+    } catch (_) {
+      warning.value =
+          'Your data is saved, but reminders could not be updated. Open notification settings and try again.';
     }
   }
 
-  // ─── Test & utilities ────────────────────────────────────────────────────────
+  Future<void> rescheduleAll(List<Subscription> subscriptions) {
+    final copy = subscriptions
+        .map((s) => Subscription.fromJson(s.toJson()))
+        .toList();
+    final operation = _queue
+        .catchError((Object _) {})
+        .then((_) => _replace(copy));
+    _queue = operation;
+    return operation;
+  }
 
-  Future<void> showTestNotification() async {
-    const AndroidNotificationDetails androidPlatformChannelSpecifics =
-        AndroidNotificationDetails(
+  Future<void> _replace(List<Subscription> subscriptions) async {
+    final box = HiveService.settingsBox;
+    final now = tz.TZDateTime.from(_clock?.call() ?? DateTime.now(), tz.local);
+    final events = ReminderPlan.build(
+      subscriptions: subscriptions,
+      now: now,
+      location: tz.local,
+      limit: limit,
+      renewalsEnabled: box.get('notifications_enabled', defaultValue: true),
+      usageEnabled: box.get('usage_notifications_enabled', defaultValue: false),
+      renewalHour: box.get('notification_time_hour', defaultValue: 9),
+      renewalMinute: box.get('notification_time_minute', defaultValue: 0),
+      usageHour: box.get('usage_notification_time_hour', defaultValue: 10),
+      usageMinute: box.get('usage_notification_time_minute', defaultValue: 0),
+    );
+    await _scheduler.cancelAll();
+    final ids = <int>{};
+    for (final event in events) {
+      var id = ReminderPlan.stableId(event.key);
+      while (!ids.add(id)) {
+        id = (id + 1) & 0x7fffffff;
+      }
+      final s = event.subscription;
+      await _scheduler.zonedSchedule(
+        id: id,
+        title: event.kind == ReminderKind.renewal
+            ? 'Upcoming Renewal: ${s.name}'
+            : 'Using ${s.name}?',
+        body: event.kind == ReminderKind.renewal
+            ? 'Your ${s.name} subscription renews soon for ${s.currency} ${s.amount.toStringAsFixed(2)}.'
+            : 'Review whether you are getting value from ${s.name}.',
+        scheduledDate: event.at,
+        notificationDetails: _details,
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        payload: s.id,
+      );
+    }
+    await box.put(
+      'reminder_schedule_until',
+      events.isEmpty ? null : events.last.at.toIso8601String(),
+    );
+    await box.put('reminder_schedule_count', events.length);
+  }
+
+  static const _details = NotificationDetails(
+    android: AndroidNotificationDetails(
       NotificationChannels.subscriptionRemindersId,
       NotificationChannels.subscriptionRemindersName,
       channelDescription: NotificationChannels.subscriptionRemindersDescription,
-      importance: Importance.max,
+      icon: 'ic_notification',
+      importance: Importance.high,
       priority: Priority.high,
-      styleInformation: BigTextStyleInformation(
-        'Your <b>Netflix</b> subscription is renewing tomorrow for <b>₹649.00</b>.<br>Review your subscription in the app.',
-        htmlFormatBigText: true,
-        contentTitle: '<b>Upcoming Renewal: Netflix</b>',
-        htmlFormatContentTitle: true,
-        summaryText: 'Renews in 1 day',
-        htmlFormatSummaryText: true,
-      ),
+    ),
+    iOS: DarwinNotificationDetails(),
+  );
+  Future<void> showTestNotification() => flutterLocalNotificationsPlugin.show(
+    id: 2147483647,
+    title: 'Subscription Tracker',
+    body: 'Notifications are enabled on this device.',
+    notificationDetails: _details,
+  );
+  Future<void> cancelNotification(int id) => _scheduler.cancel(id);
+  Future<void> cancelSubscriptionNotifications(String id) => refreshFromStore();
+  Future<void> rescheduleSub(Subscription s) => refreshFromStore();
+  int getIdFromUuid(String uuid) => ReminderPlan.stableId(uuid);
+  static int usageIntervalDays(String frequency) =>
+      ReminderPlan.usageIntervalDays(frequency) ?? 1;
+  static DateTime nextFutureRenewalReminder({
+    required DateTime nextRenewalDate,
+    required int reminderDaysBefore,
+    required int recurrenceFrequency,
+    required String recurrencePeriod,
+    required int alertHour,
+    required int alertMinute,
+    DateTime? now,
+  }) {
+    final reference = now ?? DateTime.now();
+    final offset = reminderDaysBefore.clamp(0, 365);
+    var index = Recurrence.indexOnOrAfter(
+      nextRenewalDate,
+      DateTime(reference.year, reference.month, reference.day + offset),
+      recurrencePeriod,
+      recurrenceFrequency,
     );
-
-    const NotificationDetails platformChannelSpecifics = NotificationDetails(
-      android: androidPlatformChannelSpecifics,
-      iOS: DarwinNotificationDetails(
-        presentAlert: true,
-        presentBadge: true,
-        presentSound: true,
-      ),
-    );
-
-    await flutterLocalNotificationsPlugin.show(
-      id: 0,
-      title: 'Upcoming Renewal: Netflix',
-      body: 'Your Netflix subscription is renewing tomorrow.',
-      notificationDetails: platformChannelSpecifics,
-    );
+    while (true) {
+      final d = Recurrence.occurrence(
+        nextRenewalDate,
+        recurrencePeriod,
+        recurrenceFrequency,
+        index++,
+      );
+      final alert = DateTime(
+        d.year,
+        d.month,
+        d.day - offset,
+        alertHour,
+        alertMinute,
+      );
+      if (alert.isAfter(reference)) return alert;
+    }
   }
-
-  Future<void> cancelNotification(int id) async {
-    await flutterLocalNotificationsPlugin.cancel(id: id);
-  }
-
-  // ─── ID helpers ─────────────────────────────────────────────────────────────
-
-  /// Unique int ID for renewal notifications (uses lower 28 bits of hashCode).
-  int _renewalId(String uuid) => uuid.hashCode & 0x0FFFFFFF;
-
-  /// Unique int ID for usage notifications (offset by 0x10000000 to avoid collision).
-  int _usageId(String uuid) => (uuid.hashCode & 0x0FFFFFFF) | 0x10000000;
-
-  // Keep for backward compat
-  int getIdFromUuid(String uuid) => _renewalId(uuid);
 }

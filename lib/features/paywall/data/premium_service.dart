@@ -1,0 +1,241 @@
+import 'subscription_pricing.dart';
+import 'dart:convert';
+import 'purchase_verifier.dart';
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:in_app_purchase/in_app_purchase.dart';
+
+import '../../../core/database/hive_service.dart';
+
+/// Store product identifiers. Create products with these exact identifiers in
+/// App Store Connect and Google Play Console before testing purchases.
+abstract final class PremiumProducts {
+  static const monthly = 'com.mb.pm.subscriptiontracker.premium.monthly';
+  static const yearly = 'com.mb.pm.subscriptiontracker.premium.yearly';
+  static const ids = <String>{monthly, yearly};
+}
+
+enum PremiumStoreStatus { loading, ready, unavailable, error }
+
+class PremiumService extends ChangeNotifier {
+  PremiumService._();
+  static final PremiumService instance = PremiumService._();
+  factory PremiumService() => instance;
+
+  static const _entitlementKey = 'verified_premium_entitlement';
+  static const evidenceKey = 'premium_purchase_evidence';
+  final _verifier = PurchaseVerifier();
+  bool _busy = false;
+  String? _message;
+  bool get busy => _busy;
+  String? get message => _message;
+  bool get purchasesConfigured => _verifier.configured;
+
+  InAppPurchase get _store => InAppPurchase.instance;
+  final Map<String, ProductDetails> _products = {};
+  StreamSubscription<List<PurchaseDetails>>? _purchaseSubscription;
+  PremiumStoreStatus _status = PremiumStoreStatus.loading;
+  String? _error;
+  bool _initialised = false;
+
+  PremiumStoreStatus get status => _status;
+  String? get error => _error;
+  Map<String, dynamic> _readMap(String key) {
+    try {
+      final raw = HiveService.settingsBox.get(key);
+      return raw is String ? Map<String, dynamic>.from(jsonDecode(raw)) : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  bool get isPremium =>
+      purchasesConfigured &&
+      EntitlementCache.active(
+        _readMap(_entitlementKey),
+        PremiumProducts.ids,
+        DateTime.now(),
+      );
+
+  List<ProductDetails> get products => PremiumProducts.ids
+      .map((id) => _products[id])
+      .whereType<ProductDetails>()
+      .toList();
+  ProductDetails? productFor(String id) => _products[id];
+
+  Future<void> init() async {
+    if (_initialised) {
+      await reconcile();
+      return;
+    }
+    _initialised = true;
+    _purchaseSubscription = _store.purchaseStream.listen(
+      _handlePurchaseUpdates,
+      onError: (Object error) =>
+          _setError('Could not receive purchase updates.'),
+    );
+    await refreshProducts();
+    await reconcile();
+  }
+
+  Future<void> refreshProducts() async {
+    _status = PremiumStoreStatus.loading;
+    _error = null;
+    notifyListeners();
+    try {
+      if (!await _store.isAvailable().timeout(const Duration(seconds: 10))) {
+        _status = PremiumStoreStatus.unavailable;
+        notifyListeners();
+        return;
+      }
+      final response = await _store
+          .queryProductDetails(PremiumProducts.ids)
+          .timeout(const Duration(seconds: 10));
+      _products
+        ..clear()
+        ..addEntries(
+          response.productDetails
+              .where(SubscriptionPricing.supported)
+              .map((product) => MapEntry(product.id, product)),
+        );
+      if (response.error != null) {
+        _setError(response.error!.message);
+        return;
+      }
+      if (response.notFoundIDs.isNotEmpty ||
+          !PremiumProducts.ids.every(_products.containsKey)) {
+        _setError(
+          'Subscription products are not configured in this store yet.',
+        );
+        return;
+      }
+      _status = PremiumStoreStatus.ready;
+      notifyListeners();
+    } catch (_) {
+      _setError('Could not connect to the store. Please try again.');
+    }
+  }
+
+  Future<void> purchase(String productId) async {
+    final product = _products[productId];
+    if (product == null) {
+      _setError('This plan is not available right now.');
+      return;
+    }
+    _error = null;
+    notifyListeners();
+    if (_busy) return;
+    if (!purchasesConfigured) {
+      _setError('Premium purchases are not available yet.');
+      return;
+    }
+    _busy = true;
+    notifyListeners();
+    try {
+      final started = await _store.buyNonConsumable(
+        purchaseParam: PurchaseParam(productDetails: product),
+      );
+      if (!started) _busy = false;
+    } catch (_) {
+      _busy = false;
+      _setError('Could not start your purchase. No access was changed.');
+    }
+    notifyListeners();
+  }
+
+  Future<void> restorePurchases() async {
+    if (_busy) return;
+    _busy = true;
+    _message = 'Checking purchases in your store account…';
+    _error = null;
+    notifyListeners();
+    try {
+      await _store.restorePurchases().timeout(const Duration(seconds: 20));
+      await reconcile();
+      _message = isPremium
+          ? 'Premium access restored.'
+          : 'No active verified subscription was found.';
+    } catch (_) {
+      _setError('Could not restore purchases. Please try again.');
+    } finally {
+      _busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> reconcile() async {
+    if (!purchasesConfigured) return;
+    final proofs = _readMap(evidenceKey);
+    try {
+      for (final proof in proofs.values) {
+        if (proof is Map) await _verify(Map<String, dynamic>.from(proof));
+      }
+    } catch (_) {
+      _message =
+          'Could not refresh subscription status. Connect to the internet to check access; offline access lasts up to 24 hours after verification.';
+    }
+    notifyListeners();
+  }
+
+  Future<void> _verify(Map<String, dynamic> evidence) async {
+    final entitlement = await _verifier.verify(evidence, PremiumProducts.ids);
+    final productId = evidence['productId'] as String;
+    final cache = EntitlementCache.update(
+      _readMap(_entitlementKey),
+      productId,
+      entitlement,
+      DateTime.now(),
+    );
+    await HiveService.settingsBox.put(_entitlementKey, jsonEncode(cache));
+    final proofs = _readMap(evidenceKey)..[productId] = evidence;
+    await HiveService.settingsBox.put(evidenceKey, jsonEncode(proofs));
+  }
+
+  Future<void> _handlePurchaseUpdates(List<PurchaseDetails> purchases) async {
+    for (final purchase in purchases) {
+      if (!PremiumProducts.ids.contains(purchase.productID)) continue;
+      if (purchase.status == PurchaseStatus.pending) {
+        _busy = true;
+        notifyListeners();
+        continue;
+      }
+      try {
+        if (purchase.status == PurchaseStatus.purchased ||
+            purchase.status == PurchaseStatus.restored) {
+          await _verify(PurchaseVerifier.evidence(purchase));
+          _error = null;
+          _status = PremiumStoreStatus.ready;
+          _message = isPremium
+              ? 'Premium access verified.'
+              : 'This subscription is no longer active.';
+        } else if (purchase.status == PurchaseStatus.error) {
+          _setError('The purchase could not be completed. Please try again.');
+        }
+        if (purchase.pendingCompletePurchase) {
+          await _store.completePurchase(purchase);
+        }
+      } catch (_) {
+        // Keep an unverified transaction unfinished so it can be retried.
+        _setError(
+          'Could not verify your purchase. Restore Purchases to retry.',
+        );
+      } finally {
+        _busy = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  void _setError(String message) {
+    _error = message;
+    _status = PremiumStoreStatus.error;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _purchaseSubscription?.cancel();
+    super.dispose();
+  }
+}
