@@ -7,6 +7,7 @@ class SubscriptionIcon extends StatelessWidget {
   final int? iconCodePoint;
   final int? colorValue;
   final String? imagePath;
+  final String? logoAssetPath;
   final double size;
 
   const SubscriptionIcon({
@@ -15,19 +16,22 @@ class SubscriptionIcon extends StatelessWidget {
     this.iconCodePoint,
     this.colorValue,
     this.imagePath,
+    this.logoAssetPath,
     this.size = 40,
   });
 
   @override
   Widget build(BuildContext context) {
-    if (imagePath != null) {
+    if (imagePath != null || logoAssetPath != null) {
       return Container(
         width: size,
         height: size,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           image: DecorationImage(
-            image: FileImage(File(imagePath!)),
+            image: imagePath != null
+                ? FileImage(File(imagePath!))
+                : AssetImage(logoAssetPath!) as ImageProvider,
             fit: BoxFit.cover,
           ),
         ),
@@ -39,7 +43,9 @@ class SubscriptionIcon extends StatelessWidget {
         width: size,
         height: size,
         decoration: BoxDecoration(
-          color: colorValue != null ? Color(colorValue!) : Colors.grey.withOpacity(0.1),
+          color: colorValue != null
+              ? Color(colorValue!)
+              : Colors.grey.withOpacity(0.1),
           shape: BoxShape.circle,
         ),
         alignment: Alignment.center,

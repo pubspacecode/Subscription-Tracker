@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import '../../../../core/database/hive_service.dart';
 import '../../../../core/presentation/widgets/primary_button.dart';
+import '../../../../core/presentation/widgets/ios_status_dialog.dart';
 import '../data/payment_method_model.dart';
 
 class PaymentMethodsScreen extends StatefulWidget {
@@ -18,7 +19,10 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
     return Scaffold(
       backgroundColor: const Color(0xFF000000),
       appBar: AppBar(
-        title: const Text('Payment Methods', style: TextStyle(fontWeight: FontWeight.bold)),
+        title: const Text(
+          'Payment Methods',
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
         centerTitle: true,
         backgroundColor: Colors.transparent,
         leading: IconButton(
@@ -32,16 +36,24 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
             child: ValueListenableBuilder(
               valueListenable: HiveService.paymentMethodsBox.listenable(),
               builder: (context, Box<PaymentMethod> box, _) {
-                final methods = box.values.toList(); // No specific sort order for now
+                final methods = box.values
+                    .toList(); // No specific sort order for now
 
                 if (methods.isEmpty) {
                   return Center(
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        const Icon(Icons.credit_card, size: 64, color: Colors.grey),
+                        const Icon(
+                          Icons.credit_card,
+                          size: 64,
+                          color: Colors.grey,
+                        ),
                         const SizedBox(height: 16),
-                        const Text('No payment methods added', style: TextStyle(color: Colors.grey)),
+                        const Text(
+                          'No payment methods added',
+                          style: TextStyle(color: Colors.grey),
+                        ),
                         const SizedBox(height: 24),
                         PrimaryButton(
                           onPressed: _showAddPaymentMethodSheet,
@@ -83,7 +95,8 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
     Color iconColor = Colors.white;
 
     if (method.type == 'Visa') {
-      iconData = Icons.credit_card; // Replaced with generic if specific icon needed
+      iconData =
+          Icons.credit_card; // Replaced with generic if specific icon needed
       iconColor = Colors.blue;
     } else if (method.type == 'MasterCard') {
       iconColor = Colors.orange;
@@ -91,10 +104,10 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
       iconData = Icons.account_balance_wallet;
       iconColor = Colors.blueAccent;
     } else if (method.type == 'Apple Pay') {
-        iconData = Icons.apple;
+      iconData = Icons.apple;
     } else if (method.type == 'Google Pay') {
-        iconData = Icons.android; // Placeholder
-        iconColor = Colors.green;
+      iconData = Icons.android; // Placeholder
+      iconColor = Colors.green;
     }
 
     return Container(
@@ -118,19 +131,35 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(method.name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
+                Text(
+                  method.name,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                  ),
+                ),
                 const SizedBox(height: 2),
                 Row(
                   children: [
                     Text(
                       method.type.toUpperCase(),
-                      style: TextStyle(color: Colors.grey.withOpacity(0.8), fontSize: 12, fontWeight: FontWeight.w600, letterSpacing: 0.5),
+                      style: TextStyle(
+                        color: Colors.grey.withOpacity(0.8),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.5,
+                      ),
                     ),
-                    if (method.last4Digits != null && method.last4Digits!.isNotEmpty) ...[
+                    if (method.last4Digits != null &&
+                        method.last4Digits!.isNotEmpty) ...[
                       const SizedBox(width: 8),
                       Text(
                         '•••• ${method.last4Digits}',
-                        style: const TextStyle(color: Colors.grey, fontSize: 13),
+                        style: const TextStyle(
+                          color: Colors.grey,
+                          fontSize: 13,
+                        ),
                       ),
                     ],
                   ],
@@ -148,27 +177,15 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
   }
 
   void _confirmDelete(PaymentMethod method) {
-      showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: const Color(0xFF1C1C1E),
-        title: const Text('Delete Payment Method?', style: TextStyle(color: Colors.white)),
-        content: Text('Are you sure you want to delete "${method.name}"?', style: const TextStyle(color: Colors.grey)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel', style: TextStyle(color: Colors.white)),
-          ),
-          TextButton(
-            onPressed: () {
-               method.delete();
-               Navigator.pop(context);
-            },
-            child: const Text('Delete', style: TextStyle(color: Colors.red)),
-          ),
-        ],
-      ),
-    );
+    showAppConfirmationDialog(
+      context,
+      title: 'Delete Payment Method?',
+      message: 'Are you sure you want to delete "${method.name}"?',
+      confirmLabel: 'Delete',
+      destructive: true,
+    ).then((confirmed) {
+      if (confirmed == true) method.delete();
+    });
   }
 
   void _showAddPaymentMethodSheet() {
@@ -176,7 +193,9 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: const Color(0xFF1C1C1E),
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
       builder: (context) => const AddPaymentMethodSheet(),
     );
   }
@@ -194,7 +213,16 @@ class _AddPaymentMethodSheetState extends State<AddPaymentMethodSheet> {
   final _last4Controller = TextEditingController();
   String _selectedType = 'Credit Card';
 
-  final List<String> _types = ['Credit Card', 'Visa', 'MasterCard', 'Amex', 'PayPal', 'Apple Pay', 'Google Pay', 'Other'];
+  final List<String> _types = [
+    'Credit Card',
+    'Visa',
+    'MasterCard',
+    'Amex',
+    'PayPal',
+    'Apple Pay',
+    'Google Pay',
+    'Other',
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -209,9 +237,17 @@ class _AddPaymentMethodSheetState extends State<AddPaymentMethodSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text('Add Payment Method', style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold), textAlign: TextAlign.center),
+          const Text(
+            'Add Payment Method',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 20,
+              fontWeight: FontWeight.bold,
+            ),
+            textAlign: TextAlign.center,
+          ),
           const SizedBox(height: 24),
-          
+
           DropdownButtonFormField<String>(
             value: _selectedType,
             dropdownColor: const Color(0xFF2C2C2E),
@@ -221,9 +257,14 @@ class _AddPaymentMethodSheetState extends State<AddPaymentMethodSheet> {
               labelStyle: const TextStyle(color: Colors.grey),
               filled: true,
               fillColor: const Color(0xFF2C2C2E),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide.none,
+              ),
             ),
-            items: _types.map((type) => DropdownMenuItem(value: type, child: Text(type))).toList(),
+            items: _types
+                .map((type) => DropdownMenuItem(value: type, child: Text(type)))
+                .toList(),
             onChanged: (val) => setState(() => _selectedType = val!),
           ),
           const SizedBox(height: 16),
@@ -236,13 +277,19 @@ class _AddPaymentMethodSheetState extends State<AddPaymentMethodSheet> {
               labelStyle: const TextStyle(color: Colors.grey),
               filled: true,
               fillColor: const Color(0xFF2C2C2E),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide.none,
+              ),
             ),
           ),
           const SizedBox(height: 16),
-          
-          if (_selectedType.contains('Card') || _selectedType == 'Visa' || _selectedType == 'MasterCard' || _selectedType == 'Amex')
-             TextField(
+
+          if (_selectedType.contains('Card') ||
+              _selectedType == 'Visa' ||
+              _selectedType == 'MasterCard' ||
+              _selectedType == 'Amex')
+            TextField(
               controller: _last4Controller,
               keyboardType: TextInputType.number,
               maxLength: 4,
@@ -252,16 +299,16 @@ class _AddPaymentMethodSheetState extends State<AddPaymentMethodSheet> {
                 labelStyle: const TextStyle(color: Colors.grey),
                 filled: true,
                 fillColor: const Color(0xFF2C2C2E),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide.none,
+                ),
                 counterText: "",
               ),
             ),
 
           const SizedBox(height: 24),
-          PrimaryButton(
-            onPressed: _saveMethod,
-            text: 'Add Method',
-          ),
+          PrimaryButton(onPressed: _saveMethod, text: 'Add Method'),
         ],
       ),
     );
@@ -269,14 +316,16 @@ class _AddPaymentMethodSheetState extends State<AddPaymentMethodSheet> {
 
   void _saveMethod() {
     if (_nameController.text.isEmpty) {
-        // Maybe default to type if empty?
-        _nameController.text = _selectedType;
+      // Maybe default to type if empty?
+      _nameController.text = _selectedType;
     }
 
     final newMethod = PaymentMethod.create(
-      name: _nameController.text, 
+      name: _nameController.text,
       type: _selectedType,
-      last4Digits: _last4Controller.text.isNotEmpty ? _last4Controller.text : null,
+      last4Digits: _last4Controller.text.isNotEmpty
+          ? _last4Controller.text
+          : null,
     );
 
     HiveService.paymentMethodsBox.add(newMethod);

@@ -7,6 +7,7 @@ import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 import '../database/hive_service.dart';
 import '../../features/subscriptions/data/subscription_model.dart';
+import '../../features/paywall/data/premium_service.dart';
 import 'notification_channels.dart';
 import 'reminder_plan.dart';
 
@@ -203,7 +204,9 @@ class NotificationService {
       now: now,
       location: tz.local,
       limit: limit,
-      renewalsEnabled: box.get('notifications_enabled', defaultValue: true),
+      renewalsEnabled:
+          box.get('notifications_enabled', defaultValue: true) &&
+          PremiumService().isPremium,
       usageEnabled: box.get('usage_notifications_enabled', defaultValue: false),
       renewalHour: box.get('notification_time_hour', defaultValue: 9),
       renewalMinute: box.get('notification_time_minute', defaultValue: 0),

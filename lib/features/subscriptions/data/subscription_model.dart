@@ -95,8 +95,16 @@ class Subscription extends HiveObject {
   @HiveField(26)
   DateTime? priceEffectiveFrom;
 
+  @HiveField(27)
+  String? logoAssetPath;
+
+  @HiveField(28)
+  bool isCustom;
+
   Subscription({
     this.priceEffectiveFrom,
+    this.logoAssetPath,
+    this.isCustom = false,
     required this.id,
     required this.name,
     required this.amount,
@@ -146,6 +154,8 @@ class Subscription extends HiveObject {
     String? usageNotificationFrequency,
     int renewalReminderDays = 1,
     List<PriceRecord>? priceHistory,
+    String? logoAssetPath,
+    bool isCustom = false,
   }) {
     return Subscription(
       id: const Uuid().v4(),
@@ -172,6 +182,8 @@ class Subscription extends HiveObject {
       usageNotificationFrequency: usageNotificationFrequency,
       renewalReminderDays: renewalReminderDays,
       priceHistory: priceHistory,
+      logoAssetPath: logoAssetPath,
+      isCustom: isCustom,
     );
   }
 
@@ -225,6 +237,8 @@ class Subscription extends HiveObject {
     'usageNotificationFrequency': usageNotificationFrequency,
     'renewalReminderDays': renewalReminderDays,
     'priceEffectiveFrom': priceEffectiveFrom?.toIso8601String(),
+    'logoAssetPath': logoAssetPath,
+    'isCustom': isCustom,
     'priceHistory': priceHistory
         ?.map(
           (p) => {
@@ -239,6 +253,8 @@ class Subscription extends HiveObject {
     priceEffectiveFrom: j['priceEffectiveFrom'] == null
         ? null
         : DateTime.parse(j['priceEffectiveFrom'] as String),
+    logoAssetPath: j['logoAssetPath'] as String?,
+    isCustom: j['isCustom'] as bool? ?? false,
     id: j['id'] as String,
     name: j['name'] as String,
     amount: (j['amount'] as num).toDouble(),

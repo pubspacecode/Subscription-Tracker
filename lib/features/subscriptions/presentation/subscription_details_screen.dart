@@ -8,6 +8,7 @@ import 'package:intl/intl.dart';
 import '../../../../core/presentation/widgets/primary_button.dart';
 import '../../../../core/presentation/widgets/subscription_icon.dart';
 import '../../../../core/presentation/widgets/bounceable.dart';
+import '../../../../core/presentation/widgets/ios_status_dialog.dart';
 import '../../settings/data/currency_provider.dart';
 import '../../settings/data/exchange_rate_provider.dart';
 import '../data/subscription_model.dart';
@@ -116,6 +117,7 @@ class SubscriptionDetailsScreen extends ConsumerWidget {
                     iconCodePoint: subscription.iconCodePoint,
                     colorValue: subscription.colorValue,
                     imagePath: subscription.imagePath,
+                    logoAssetPath: subscription.logoAssetPath,
                     size: 80,
                   ),
                   const SizedBox(height: 24),
@@ -213,23 +215,23 @@ class SubscriptionDetailsScreen extends ConsumerWidget {
                     await repository.updateSubscription(updated);
                   } catch (error) {
                     if (context.mounted) {
-                      ScaffoldMessenger.of(
+                      await showAppFeedback(
                         context,
-                      ).showSnackBar(SnackBar(content: Text('$error')));
+                        '$error',
+                        title: 'Could not update subscription',
+                      );
                     }
                     return;
                   }
                   if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          updated.isActive
-                              ? 'Marked as Active'
-                              : 'Marked as Cancelled',
-                        ),
-                      ),
+                    await showAppFeedback(
+                      context,
+                      updated.isActive
+                          ? 'Marked as Active'
+                          : 'Marked as Cancelled',
+                      title: 'Subscription updated',
                     );
-                    context.pop();
+                    if (context.mounted) context.pop();
                   }
                 },
                 text: subscription.isActive
@@ -246,72 +248,13 @@ class SubscriptionDetailsScreen extends ConsumerWidget {
               width: double.infinity,
               child: PrimaryButton(
                 onPressed: () async {
-                  final confirmed = await showDialog<bool>(
-                    context: context,
-                    builder: (ctx) => AlertDialog(
-                      backgroundColor: const Color(0xFF1C1C1E),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      title: const Text(
-                        'Delete Subscription',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      content: Text(
+                  final confirmed = await showAppConfirmationDialog(
+                    context,
+                    title: 'Delete Subscription',
+                    message:
                         'Are you sure you want to delete "${subscription.name}"? This action cannot be undone.',
-                        style: TextStyle(
-                          color: Colors.white.withOpacity(0.7),
-                          fontSize: 14,
-                          height: 1.5,
-                        ),
-                      ),
-                      actions: [
-                        // Cancel — ghost style
-                        TextButton(
-                          onPressed: () => Navigator.pop(ctx, false),
-                          style: TextButton.styleFrom(
-                            foregroundColor: Colors.white,
-                            side: const BorderSide(
-                              color: Color(0xFF6C63FF),
-                              width: 1.5,
-                            ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 20,
-                              vertical: 10,
-                            ),
-                          ),
-                          child: const Text('Cancel'),
-                        ),
-                        // Confirm — red ghost style
-                        TextButton(
-                          onPressed: () => Navigator.pop(ctx, true),
-                          style: TextButton.styleFrom(
-                            foregroundColor: Colors.red,
-                            side: const BorderSide(
-                              color: Colors.red,
-                              width: 1.5,
-                            ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 20,
-                              vertical: 10,
-                            ),
-                          ),
-                          child: const Text(
-                            'Delete',
-                            style: TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                        ),
-                      ],
-                    ),
+                    confirmLabel: 'Delete',
+                    destructive: true,
                   );
                   if (confirmed == true) {
                     await repository.deleteSubscription(subscription.id);

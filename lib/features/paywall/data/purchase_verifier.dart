@@ -5,11 +5,13 @@ import 'package:in_app_purchase/in_app_purchase.dart';
 class PremiumEntitlement {
   const PremiumEntitlement(this.productId, this.expiresAt);
   final String productId;
-  final DateTime expiresAt;
-  bool activeAt(DateTime now) => expiresAt.isAfter(now);
+
+  /// Null means a verified, non-consumable lifetime purchase.
+  final DateTime? expiresAt;
+  bool activeAt(DateTime now) => expiresAt == null || expiresAt!.isAfter(now);
   Map<String, dynamic> toJson() => {
     'productId': productId,
-    'expiresAt': expiresAt.toUtc().toIso8601String(),
+    'expiresAt': expiresAt?.toUtc().toIso8601String(),
   };
   static PremiumEntitlement? parse(
     Map<String, dynamic> json,
@@ -18,7 +20,11 @@ class PremiumEntitlement {
     if (json['active'] == false) return null;
     final product = json['productId'];
     final expiry = DateTime.tryParse(json['expiresAt']?.toString() ?? '');
-    if (product is! String || !products.contains(product) || expiry == null) {
+    final isLifetime =
+        product == 'com.mb.pm.subscriptiontracker.premium.lifetime';
+    if (product is! String ||
+        !products.contains(product) ||
+        (isLifetime ? json['expiresAt'] != null : expiry == null)) {
       throw const FormatException('Invalid verified subscription status');
     }
     return PremiumEntitlement(product, expiry);
@@ -28,10 +34,17 @@ class PremiumEntitlement {
 /// This endpoint must validate with Apple/Google, not echo client claims.
 /// No privileged store credentials belong in a mobile binary.
 class PurchaseVerifier {
+  static const defaultEndpoint =
+      'https://subscription-tracker-web-server.vercel.app/verify';
+
   PurchaseVerifier({http.Client? client, String? endpoint})
     : _client = client ?? http.Client(),
       endpoint =
-          endpoint ?? const String.fromEnvironment('PURCHASE_VERIFICATION_URL');
+          endpoint ??
+          const String.fromEnvironment(
+            'PURCHASE_VERIFICATION_URL',
+            defaultValue: defaultEndpoint,
+          );
   final http.Client _client;
   final String endpoint;
   bool get configured {

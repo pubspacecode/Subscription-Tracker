@@ -1,5 +1,9 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../../core/markets/supported_market.dart';
+import '../../../core/presentation/widgets/ios_status_dialog.dart';
+import '../../settings/data/currency_provider.dart';
+import 'market_selection_screen.dart';
 
 const onboardingCompletedKey = 'onboarding_completed_v1';
 const _purple = Color(0xFF9C91FF);
@@ -9,13 +13,26 @@ const _background = Color(0xFF121212);
 class LaunchFlow extends StatefulWidget {
   const LaunchFlow({
     super.key,
-    required this.completed,
-    required this.saveCompletion,
+    bool? welcomeCompleted,
+    bool? countrySelected,
+    Future<void> Function()? saveWelcomeCompletion,
+    Future<void> Function(SupportedMarket market, Currency currency)?
+    saveMarket,
+    bool? completed,
+    Future<void> Function()? saveCompletion,
     required this.onReady,
     required this.child,
-  });
-  final bool completed;
-  final Future<void> Function() saveCompletion;
+  }) : welcomeCompleted = welcomeCompleted ?? completed ?? false,
+       countrySelected = countrySelected ?? completed ?? false,
+       saveWelcomeCompletion = saveWelcomeCompletion ?? saveCompletion,
+       saveMarket = saveMarket,
+       legacyMode = welcomeCompleted == null && countrySelected == null;
+  final bool welcomeCompleted;
+  final bool countrySelected;
+  final Future<void> Function()? saveWelcomeCompletion;
+  final Future<void> Function(SupportedMarket market, Currency currency)?
+  saveMarket;
+  final bool legacyMode;
   final VoidCallback onReady;
   final Widget child;
   @override
@@ -26,16 +43,18 @@ class _LaunchFlowState extends State<LaunchFlow> {
   Timer? _timer;
   bool _splash = true;
   bool _ready = false;
+  late bool _welcomeComplete;
   @override
   void initState() {
     super.initState();
+    _welcomeComplete = widget.welcomeCompleted;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _timer = Timer(const Duration(seconds: 2), () {
         if (!mounted) return;
         setState(() {
           _splash = false;
-          _ready = widget.completed;
+          _ready = _welcomeComplete && widget.countrySelected;
         });
         if (_ready) _notifyReady();
       });
@@ -45,8 +64,22 @@ class _LaunchFlowState extends State<LaunchFlow> {
   void _notifyReady() => WidgetsBinding.instance.addPostFrameCallback((_) {
     if (mounted) widget.onReady();
   });
-  Future<void> _finish() async {
-    await widget.saveCompletion();
+  Future<void> _finishWelcome() async {
+    await widget.saveWelcomeCompletion?.call();
+    if (!mounted) return;
+    if (widget.legacyMode) {
+      setState(() {
+        _welcomeComplete = true;
+        _ready = true;
+      });
+      _notifyReady();
+    } else {
+      setState(() => _welcomeComplete = true);
+    }
+  }
+
+  Future<void> _finishMarket(SupportedMarket market, Currency currency) async {
+    await widget.saveMarket?.call(market, currency);
     if (!mounted) return;
     setState(() => _ready = true);
     _notifyReady();
@@ -61,7 +94,12 @@ class _LaunchFlowState extends State<LaunchFlow> {
   @override
   Widget build(BuildContext context) {
     if (_splash) return const SplashScreen();
-    if (!_ready) return OnboardingScreen(onComplete: _finish);
+    if (!_ready && !_welcomeComplete) {
+      return OnboardingScreen(onComplete: _finishWelcome);
+    }
+    if (!_ready) {
+      return MarketSelectionScreen(onSelected: _finishMarket);
+    }
     return widget.child;
   }
 }
@@ -97,50 +135,63 @@ class SplashScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: _background,
-    body: DecoratedBox(
-      decoration: const BoxDecoration(
-        gradient: RadialGradient(
-          center: Alignment(0, -.2),
-          radius: .85,
-          colors: [Color(0xFF242039), _background],
+    body: SizedBox.expand(
+      child: DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: RadialGradient(
+            center: Alignment(0, -.2),
+            radius: .85,
+            colors: [Color(0xFF242039), _background],
+          ),
         ),
-      ),
-      child: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) => SingleChildScrollView(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(minHeight: constraints.maxHeight),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const BrandMark(),
-                  const SizedBox(height: 30),
-                  const Text(
-                    'Subscription\nTracker',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 32,
-                      fontWeight: FontWeight.w700,
-                      height: 1.15,
-                      letterSpacing: -.8,
+        child: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) => SizedBox(
+              width: constraints.maxWidth,
+              height: constraints.maxHeight,
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 420),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const BrandMark(),
+                        const SizedBox(height: 30),
+                        const Text(
+                          'Subscription\nTracker',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 32,
+                            fontWeight: FontWeight.w700,
+                            height: 1.15,
+                            letterSpacing: -.8,
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        const Text(
+                          'A little clarity. Every month.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: Color(0xFFB2ADBE),
+                            fontSize: 15,
+                          ),
+                        ),
+                        const SizedBox(height: 36),
+                        Container(
+                          width: 32,
+                          height: 3,
+                          decoration: BoxDecoration(
+                            color: _purple,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 14),
-                  const Text(
-                    'A little clarity. Every month.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: Color(0xFFB2ADBE), fontSize: 15),
-                  ),
-                  const SizedBox(height: 36),
-                  Container(
-                    width: 32,
-                    height: 3,
-                    decoration: BoxDecoration(
-                      color: _purple,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
           ),
@@ -185,12 +236,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       await widget.onComplete();
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Could not save your welcome preference. Please try again.',
-            ),
-          ),
+        await showAppFeedback(
+          context,
+          'Could not save your welcome preference. Please try again.',
+          title: 'Could not save preference',
         );
       }
     } finally {
@@ -266,8 +315,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                               child: SizedBox(
                                 width: 340,
                                 height:
-                                    (MediaQuery.sizeOf(context).height * .25)
-                                        .clamp(130.0, 240.0),
+                                    (MediaQuery.sizeOf(context).height * .28)
+                                        .clamp(170.0, 250.0),
                                 child: _BenefitArtwork(index: index),
                               ),
                             ),
@@ -369,186 +418,61 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   );
 }
 
-/// Illustrative examples, using the same cards and accents as the main app.
 class _BenefitArtwork extends StatelessWidget {
   const _BenefitArtwork({required this.index});
   final int index;
+
+  static const _assets = [
+    'assets/illustrations/onboarding-subscriptions.png',
+    'assets/illustrations/onboarding-reminders.png',
+    'assets/illustrations/onboarding-insights.png',
+  ];
+
   @override
   Widget build(BuildContext context) => ExcludeSemantics(
-    child: MediaQuery.withNoTextScaling(
-      child: FittedBox(
-        fit: BoxFit.contain,
-        child: Container(
-          width: 340,
-          height: 280,
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xFF282337), Color(0xFF1A1821)],
-            ),
-            borderRadius: BorderRadius.circular(28),
-            border: Border.all(color: _purple.withValues(alpha: .15)),
-          ),
-          child: index == 0
-              ? _subscriptions()
-              : index == 1
-              ? _renewals()
-              : _spending(),
+    child: Container(
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF211A35), Color(0xFF121118)],
         ),
+        borderRadius: BorderRadius.circular(30),
+        border: Border.all(color: _purple.withValues(alpha: .18)),
+        boxShadow: [
+          BoxShadow(
+            color: _purple.withValues(alpha: .10),
+            blurRadius: 32,
+            spreadRadius: -8,
+          ),
+        ],
+      ),
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Positioned(
+            top: -55,
+            right: -35,
+            child: Container(
+              width: 170,
+              height: 170,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: _purple.withValues(alpha: .08),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(8),
+            child: Image.asset(
+              _assets[index],
+              fit: BoxFit.contain,
+              filterQuality: FilterQuality.high,
+              cacheWidth: 900,
+            ),
+          ),
+        ],
       ),
     ),
-  );
-  Widget _subscriptions() => Column(
-    mainAxisAlignment: MainAxisAlignment.center,
-    children: [
-      const Row(
-        children: [
-          Text(
-            'Your monthly picture',
-            style: TextStyle(fontSize: 12, color: Colors.white70),
-          ),
-          Spacer(),
-          Icon(Icons.grid_view_rounded, color: _purple, size: 16),
-        ],
-      ),
-      const SizedBox(height: 14),
-      _row(
-        Icons.play_arrow_rounded,
-        'Entertainment',
-        'Monthly',
-        const Color(0xFFAB9DFF),
-      ),
-      const SizedBox(height: 8),
-      _row(
-        Icons.cloud_outlined,
-        'Cloud storage',
-        'Yearly',
-        const Color(0xFF8ACDC4),
-      ),
-      const SizedBox(height: 8),
-      _row(
-        Icons.fitness_center_rounded,
-        'Wellbeing',
-        'Monthly',
-        const Color(0xFFE3BB92),
-      ),
-    ],
-  );
-  Widget _row(IconData icon, String title, String detail, Color color) =>
-      Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-        decoration: BoxDecoration(
-          color: const Color(0xFF302C3B),
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Row(
-          children: [
-            Icon(icon, color: color, size: 18),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                title,
-                style: const TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            Text(
-              detail,
-              style: const TextStyle(fontSize: 9, color: Colors.white54),
-            ),
-          ],
-        ),
-      );
-  Widget _renewals() => Column(
-    mainAxisAlignment: MainAxisAlignment.center,
-    children: [
-      const Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(
-            'Upcoming renewals',
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-          ),
-          Icon(Icons.calendar_month_rounded, color: _purple, size: 20),
-        ],
-      ),
-      const SizedBox(height: 20),
-      Row(
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-        children: List.generate(
-          5,
-          (i) => Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
-            decoration: BoxDecoration(
-              color: i == 2 ? _purple : const Color(0xFF302C3B),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Text(
-              '${12 + i}',
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.bold,
-                color: i == 2 ? const Color(0xFF19152D) : Colors.white70,
-              ),
-            ),
-          ),
-        ),
-      ),
-      const SizedBox(height: 22),
-      _row(
-        Icons.notifications_active_outlined,
-        'A little advance notice',
-        '3 days before',
-        const Color(0xFFE3BB92),
-      ),
-      const SizedBox(height: 10),
-      const Text(
-        'Your dates. Your reminder settings.',
-        style: TextStyle(fontSize: 10, color: Colors.white54),
-      ),
-    ],
-  );
-  Widget _spending() => Column(
-    mainAxisAlignment: MainAxisAlignment.center,
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      const Text(
-        'See the bigger picture',
-        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-      ),
-      const SizedBox(height: 22),
-      Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-        children: List.generate(
-          6,
-          (i) => Container(
-            width: 22,
-            height: [45.0, 65.0, 52.0, 86.0, 72.0, 58.0][i],
-            decoration: BoxDecoration(
-              color: i == 3 ? _purple : const Color(0xFF514569),
-              borderRadius: BorderRadius.circular(6),
-            ),
-          ),
-        ),
-      ),
-      const SizedBox(height: 20),
-      const Row(
-        children: [
-          Icon(Icons.insights_rounded, color: Color(0xFF8ACDC4), size: 20),
-          SizedBox(width: 9),
-          Expanded(
-            child: Text(
-              'Notice patterns. Review your choices.',
-              style: TextStyle(fontSize: 10, color: Colors.white70),
-            ),
-          ),
-        ],
-      ),
-    ],
   );
 }

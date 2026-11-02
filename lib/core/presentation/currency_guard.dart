@@ -1,4 +1,3 @@
-import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -40,29 +39,6 @@ class CurrencyGuard extends ConsumerWidget {
           );
           if (!monetary ||
               needed.every((s) => valid(s.currency) && valid(target))) {
-            if (monetary && needed.isNotEmpty) {
-              return Column(
-                children: [
-                  Expanded(child: child),
-                  Material(
-                    color: Colors.black,
-                    child: SafeArea(
-                      top: false,
-                      child: TextButton(
-                        onPressed: () => launchUrl(
-                          Uri.parse('https://www.exchangerate-api.com'),
-                          mode: LaunchMode.externalApplication,
-                        ),
-                        child: const Text(
-                          'Estimated rates by ExchangeRate-API',
-                          style: TextStyle(fontSize: 11),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              );
-            }
             return child;
           }
           return Scaffold(

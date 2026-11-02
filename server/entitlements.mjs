@@ -1,8 +1,15 @@
 export const products = new Set([
  'com.mb.pm.subscriptiontracker.premium.monthly',
  'com.mb.pm.subscriptiontracker.premium.yearly',
+ 'com.mb.pm.subscriptiontracker.premium.lifetime',
 ]);
+export const lifetimeProductId = 'com.mb.pm.subscriptiontracker.premium.lifetime';
 export const bundleId = 'com.mb.pm.subscriptiontracker';
+export function appleLifetimeEntitlement(transaction, productId=lifetimeProductId) {
+ if(transaction.bundleId!==bundleId || transaction.productId!==productId) throw new Error('Product or app mismatch');
+ const active = !transaction.revocationDate;
+ return {active,productId,...(active ? {} : {expiresAt:new Date(0).toISOString()})};
+}
 export function googleEntitlement(purchase, productId, now=Date.now()) {
  const allowed = new Set(['SUBSCRIPTION_STATE_ACTIVE','SUBSCRIPTION_STATE_IN_GRACE_PERIOD','SUBSCRIPTION_STATE_CANCELED']);
  const line = purchase.lineItems?.filter(v=>v.productId===productId)

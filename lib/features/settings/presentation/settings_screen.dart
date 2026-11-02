@@ -1,5 +1,7 @@
 import '../../../../core/presentation/legal_screen.dart';
+import '../../../../core/presentation/widgets/ios_status_dialog.dart';
 import '../../paywall/data/premium_service.dart';
+import '../../../../core/presentation/premium_feature_gate.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,15 +10,72 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../../../core/presentation/widgets/bounceable.dart';
 import '../../settings/data/currency_provider.dart';
+import '../../../core/markets/supported_market.dart';
+import '../../../core/database/hive_service.dart';
 import 'icloud_backup_screen.dart';
 import '../data/notification_settings_provider.dart';
 
-class SettingsScreen extends ConsumerWidget {
+class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends ConsumerState<SettingsScreen> {
+  SupportedMarket? _selectedMarket;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedMarket = SupportedMarket.byCode(
+      HiveService.settingsBox.get('selected_market_code_v1') as String?,
+    );
+  }
+
+  Future<void> _restorePurchases(BuildContext context) async {
+    await presentIosProcessingDialog(
+      context,
+      title: 'Restoring purchases',
+      message: 'Checking your App Store account…',
+    );
+    final premium = PremiumService();
+    try {
+      await premium.restorePurchases();
+    } finally {
+      if (context.mounted) dismissIosProcessingDialog(context);
+    }
+    if (!context.mounted) return;
+    final error = premium.error;
+    await showIosMessageDialog(
+      context,
+      title: error == null ? 'Purchase restore complete' : 'Unable to restore',
+      message:
+          error ??
+          premium.message ??
+          'The App Store restore request completed.',
+    );
+  }
+
+  Future<void> _openExternal(BuildContext context, Uri uri) async {
+    try {
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } catch (_) {
+      // Present a consistent in-app error below.
+    }
+    if (context.mounted) {
+      await showIosMessageDialog(
+        context,
+        title: 'Unable to open link',
+        message: 'Please check your internet connection and try again.',
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final selectedCurrency = ref.watch(currencyProvider);
+    final selectedMarket = _selectedMarket;
 
     return Scaffold(
       backgroundColor: const Color(0xFF000000),
@@ -46,6 +105,13 @@ class SettingsScreen extends ConsumerWidget {
           ),
           _SettingsSection(
             children: [
+              _SettingsTile(
+                icon: Icons.public,
+                title: 'Service suggestions',
+                subtitle: selectedMarket?.name ?? 'Choose services',
+                showArrow: true,
+                onTap: () => _showMarketDialog(context, selectedMarket),
+              ),
               _SettingsTile(
                 icon: Icons.language,
                 title: 'Preferred currency',
@@ -150,22 +216,18 @@ class SettingsScreen extends ConsumerWidget {
                   try {
                     final opened = await launchUrl(emailLaunchUri);
                     if (!opened && context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text(
-                            'Email airsharetech@gmail.com for support.',
-                          ),
-                        ),
+                      await showAppFeedback(
+                        context,
+                        'Email airsharetech@gmail.com for support.',
+                        title: 'Unable to open email',
                       );
                     }
                   } catch (_) {
                     if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text(
-                            'Email airsharetech@gmail.com for support.',
-                          ),
-                        ),
+                      await showAppFeedback(
+                        context,
+                        'Email airsharetech@gmail.com for support.',
+                        title: 'Unable to open email',
                       );
                     }
                   }
@@ -177,11 +239,14 @@ class SettingsScreen extends ConsumerWidget {
                 isLast: true,
                 onTap: () {
                   final box = context.findRenderObject() as RenderBox?;
-                  Share.share(
-                    'Check out Subscription Tracker! It helps me manage all my recurring expenses.',
-                    sharePositionOrigin: box == null
-                        ? const Rect.fromLTWH(0, 0, 1, 1)
-                        : box.localToGlobal(Offset.zero) & box.size,
+                  SharePlus.instance.share(
+                    ShareParams(
+                      text:
+                          'Check out Subscription Tracker! It helps me manage all my recurring expenses.',
+                      sharePositionOrigin: box == null
+                          ? const Rect.fromLTWH(0, 0, 1, 1)
+                          : box.localToGlobal(Offset.zero) & box.size,
+                    ),
                   );
                 },
               ),
@@ -214,68 +279,211 @@ class SettingsScreen extends ConsumerWidget {
                 _SettingsTile(
                   icon: Icons.cloud_done_rounded,
                   title: 'iCloud Backup',
+                  subtitle: 'Back up and restore your app data',
                   showArrow: true,
                   isLast: true,
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => const ICloudBackupScreen(),
-                    ),
+                  trailing: ListenableBuilder(
+                    listenable: PremiumService(),
+                    builder: (context, _) => PremiumAccess.isPremium
+                        ? const SizedBox.shrink()
+                        : premiumLockIcon(size: 15),
                   ),
+                  onTap: () async {
+                    if (!await PremiumAccess.require(context) ||
+                        !context.mounted)
+                      return;
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const ICloudBackupScreen(),
+                      ),
+                    );
+                  },
                 ),
             ],
           ),
-
           const SizedBox(height: 24),
-          const LegalLinks(),
-          ListTile(
-            leading: const Icon(Icons.restore),
-            title: const Text('Restore Purchases'),
-            onTap: () async {
-              await PremiumService().restorePurchases();
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      PremiumService().message ??
-                          PremiumService().error ??
-                          'Restore requested.',
+          const _SettingsSectionHeader(title: 'PREMIUM & PURCHASES'),
+          _SettingsSection(
+            children: [
+              _SettingsTile(
+                icon: Icons.workspace_premium_rounded,
+                iconColor: const Color(0xFFD5B5FF),
+                title: 'Upgrade to Premium',
+                subtitle: 'Unlock unlimited active subscriptions',
+                showArrow: true,
+                onTap: () => context.push('/paywall'),
+              ),
+              _SettingsTile(
+                icon: Icons.restore_rounded,
+                iconColor: const Color(0xFF64D2FF),
+                title: 'Restore purchases',
+                subtitle: 'Recover a previous App Store purchase',
+                showArrow: true,
+                onTap: () => _restorePurchases(context),
+              ),
+              _SettingsTile(
+                icon: Icons.manage_accounts_rounded,
+                iconColor: const Color(0xFF63E6A5),
+                title: 'Manage subscription',
+                subtitle: 'Change or cancel through the App Store',
+                showExternalArrow: true,
+                isLast: true,
+                onTap: () => _openExternal(context, LegalContent.management),
+              ),
+            ],
+          ),
+          const SizedBox(height: 24),
+          const _SettingsSectionHeader(title: 'ABOUT & LEGAL'),
+          _SettingsSection(
+            children: [
+              _SettingsTile(
+                icon: Icons.privacy_tip_outlined,
+                title: 'Privacy Policy',
+                showArrow: true,
+                onTap: () => _openExternal(context, LegalContent.privacyUrl),
+              ),
+              _SettingsTile(
+                icon: Icons.description_outlined,
+                title: 'Terms of Use',
+                showArrow: true,
+                onTap: () => _openExternal(context, LegalContent.termsUrl),
+              ),
+              if (Platform.isIOS)
+                _SettingsTile(
+                  icon: Icons.apple,
+                  title: 'Apple Standard EULA',
+                  showExternalArrow: true,
+                  onTap: () => _openExternal(
+                    context,
+                    Uri.parse(
+                      'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/',
                     ),
                   ),
-                );
-              }
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.manage_accounts),
-            title: const Text('Manage premium subscription'),
-            onTap: () => launchUrl(
-              LegalContent.management,
-              mode: LaunchMode.externalApplication,
-            ),
-          ),
-          ListTile(
-            title: const Text('Rates by ExchangeRate-API'),
-            subtitle: const Text(
-              'Daily estimates; actual merchant charges may differ.',
-            ),
-            onTap: () => launchUrl(
-              Uri.parse('https://www.exchangerate-api.com'),
-              mode: LaunchMode.externalApplication,
-            ),
-          ),
-          ListTile(
-            title: const Text('Open-source licenses'),
-            onTap: () => showLicensePage(
-              context: context,
-              applicationName: 'Subscription Tracker',
-            ),
+                ),
+              _SettingsTile(
+                icon: Icons.currency_exchange_rounded,
+                title: 'Exchange-rate information',
+                subtitle: 'Daily estimates provided by ExchangeRate-API',
+                showExternalArrow: true,
+                onTap: () => _openExternal(
+                  context,
+                  Uri.parse('https://www.exchangerate-api.com'),
+                ),
+              ),
+              _SettingsTile(
+                icon: Icons.code_rounded,
+                title: 'Open-source licenses',
+                showArrow: true,
+                isLast: true,
+                onTap: () => showLicensePage(
+                  context: context,
+                  applicationName: 'Subscription Tracker',
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 40),
           // Bottom Navigation Bar Placeholder is handled by the main shell
         ],
       ),
     );
+  }
+
+  Future<void> _showMarketDialog(
+    BuildContext context,
+    SupportedMarket? current,
+  ) async {
+    final selected = await showModalBottomSheet<SupportedMarket>(
+      context: context,
+      backgroundColor: const Color(0xFF1C1C1E),
+      isScrollControlled: true,
+      builder: (context) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.sizeOf(context).height * .72,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(18),
+                child: Text(
+                  'Service suggestions',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+              ),
+              Expanded(
+                child: ListView.separated(
+                  itemCount: SupportedMarket.selectionOptions.length,
+                  itemBuilder: (context, index) {
+                    final market = SupportedMarket.selectionOptions[index];
+                    return ListTile(
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 24,
+                        vertical: 8,
+                      ),
+                      minVerticalPadding: 10,
+                      title: Text(
+                        market.name,
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFFF4F2FA),
+                        ),
+                      ),
+                      subtitle: Text(
+                        market.code == SupportedMarket.other.code
+                            ? 'Browse providers from all included countries'
+                            : 'Focus suggestions on ${market.name} and global providers',
+                        style: const TextStyle(
+                          fontSize: 14,
+                          height: 1.3,
+                          color: Color(0xFFAAA7B4),
+                        ),
+                      ),
+                      trailing: market.code == current?.code
+                          ? const Icon(
+                              Icons.check_circle,
+                              color: Color(0xFF9C91FF),
+                            )
+                          : null,
+                      onTap: () => Navigator.of(context).pop(market),
+                    );
+                  },
+                  separatorBuilder: (context, index) => const Divider(
+                    height: 1,
+                    indent: 24,
+                    endIndent: 24,
+                    color: Color(0xFF34323B),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (selected == null || !context.mounted) return;
+    try {
+      await HiveService.settingsBox.put(
+        'selected_market_code_v1',
+        selected.code,
+      );
+      await HiveService.settingsBox.put(
+        'country_selection_source_v1',
+        'user_confirmed',
+      );
+      if (mounted) {
+        setState(() => _selectedMarket = selected);
+      }
+      await HiveService.initializeCatalog(selected.code);
+    } catch (_) {
+      if (context.mounted) {
+        await showIosMessageDialog(
+          context,
+          title: 'Could not change region',
+          message: 'The service list could not be updated. Please try again.',
+        );
+      }
+    }
   }
 
   void _showCurrencyDialog(
@@ -329,7 +537,7 @@ class SettingsScreen extends ConsumerWidget {
                         decoration: InputDecoration(
                           hintText: 'Search currency or country...',
                           hintStyle: TextStyle(
-                            color: Colors.white.withOpacity(0.3),
+                            color: Colors.white.withValues(alpha: 0.3),
                           ),
                           prefixIcon: const Icon(
                             Icons.search,
@@ -378,7 +586,7 @@ class SettingsScreen extends ConsumerWidget {
                             subtitle: Text(
                               currency.countryName,
                               style: TextStyle(
-                                color: Colors.white.withOpacity(0.4),
+                                color: Colors.white.withValues(alpha: 0.4),
                                 fontSize: 12,
                               ),
                             ),
@@ -411,6 +619,28 @@ class SettingsScreen extends ConsumerWidget {
   }
 }
 
+class _SettingsSectionHeader extends StatelessWidget {
+  const _SettingsSectionHeader({required this.title});
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 12, bottom: 8),
+      child: Text(
+        title,
+        style: const TextStyle(
+          color: Color(0xFF8E8E93),
+          fontSize: 13,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.4,
+        ),
+      ),
+    );
+  }
+}
+
 class _SettingsSection extends StatelessWidget {
   final List<Widget> children;
 
@@ -430,17 +660,23 @@ class _SettingsSection extends StatelessWidget {
 
 class _SettingsTile extends StatelessWidget {
   final IconData icon;
+  final Color? iconColor;
   final String title;
+  final String? subtitle;
   final Widget? trailing;
   final bool showArrow;
+  final bool showExternalArrow;
   final bool isLast;
   final VoidCallback onTap;
 
   const _SettingsTile({
     required this.icon,
+    this.iconColor,
     required this.title,
+    this.subtitle,
     this.trailing,
     this.showArrow = false,
+    this.showExternalArrow = false,
     this.isLast = false,
     required this.onTap,
   });
@@ -453,31 +689,62 @@ class _SettingsTile extends StatelessWidget {
       child: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+            padding: EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: subtitle == null ? 15 : 13,
+            ),
             child: Row(
               children: [
                 Container(
-                  padding: const EdgeInsets.all(6),
+                  width: 34,
+                  height: 34,
                   decoration: BoxDecoration(
-                    color: Colors.grey.withOpacity(0.2),
-                    borderRadius: BorderRadius.circular(8),
+                    color: (iconColor ?? Colors.white).withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(9),
                   ),
-                  child: Icon(icon, color: Colors.white, size: 20),
+                  alignment: Alignment.center,
+                  child: Icon(icon, color: iconColor ?? Colors.white, size: 20),
                 ),
                 const SizedBox(width: 16),
                 Expanded(
-                  child: Text(
-                    title,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w500,
-                    ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      if (subtitle != null) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          subtitle!,
+                          style: const TextStyle(
+                            color: Color(0xFF8E8E93),
+                            fontSize: 12.5,
+                            height: 1.25,
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
                 if (trailing != null) ...[trailing!, const SizedBox(width: 8)],
                 if (showArrow)
-                  const Icon(Icons.chevron_right, color: Colors.grey, size: 20),
+                  const Icon(
+                    Icons.chevron_right,
+                    color: Color(0xFF8E8E93),
+                    size: 20,
+                  ),
+                if (showExternalArrow)
+                  const Icon(
+                    Icons.open_in_new_rounded,
+                    color: Color(0xFF8E8E93),
+                    size: 17,
+                  ),
               ],
             ),
           ),

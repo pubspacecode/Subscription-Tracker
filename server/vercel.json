@@ -1,0 +1,12 @@
+{
+  "functions": {
+    "api/verify.mjs": {
+      "includeFiles": "certs/*.cer",
+      "maxDuration": 30
+    }
+  },
+  "rewrites": [
+    { "source": "/verify", "destination": "/api/verify" },
+    { "source": "/health", "destination": "/api/health" }
+  ]
+}

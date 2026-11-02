@@ -26,7 +26,11 @@ void main() {
     expect(EntitlementCache.active(cache, {'yearly', 'monthly'}, now), false);
   });
 
-  const products = {'monthly', 'yearly'};
+  const products = {
+    'monthly',
+    'yearly',
+    'com.mb.pm.subscriptiontracker.premium.lifetime',
+  };
   test('expiry ends access exactly at the boundary', () {
     final e = PremiumEntitlement('monthly', DateTime.utc(2026, 12, 1));
     expect(e.activeAt(DateTime.utc(2026, 11, 30)), true);
@@ -34,6 +38,35 @@ void main() {
   });
   test('inactive/refunded response revokes entitlement', () {
     expect(PremiumEntitlement.parse({'active': false}, products), null);
+  });
+  test('lifetime entitlement has no expiry and stays active while cached', () {
+    const lifetimeId = 'com.mb.pm.subscriptiontracker.premium.lifetime';
+    final entitlement = PremiumEntitlement.parse({
+      'active': true,
+      'productId': lifetimeId,
+    }, products)!;
+    expect(entitlement.expiresAt, isNull);
+    expect(entitlement.activeAt(DateTime.utc(2099)), isTrue);
+    final now = DateTime.utc(2026, 10, 27);
+    final cache = EntitlementCache.update({}, lifetimeId, entitlement, now);
+    expect(EntitlementCache.active(cache, products, now), isTrue);
+    expect(
+      EntitlementCache.active(
+        cache,
+        products,
+        now.add(const Duration(hours: 24)),
+      ),
+      isFalse,
+    );
+  });
+  test('lifetime transactions revoked by Apple do not grant access', () {
+    expect(
+      PremiumEntitlement.parse({
+        'active': false,
+        'productId': 'com.mb.pm.subscriptiontracker.premium.lifetime',
+      }, products),
+      isNull,
+    );
   });
   test(
     'missing expiry, invalid expiry and unknown product cannot grant access',
@@ -59,6 +92,10 @@ void main() {
     ]) {
       expect(PurchaseVerifier(endpoint: url).configured, false);
     }
+  });
+  test('the deployed HTTPS verifier is the default for Xcode builds', () {
+    expect(PurchaseVerifier().endpoint, PurchaseVerifier.defaultEndpoint);
+    expect(PurchaseVerifier().configured, isTrue);
   });
   test(
     'server receives evidence and correct product response is accepted',

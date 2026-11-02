@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:convert';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
@@ -51,12 +52,13 @@ Subscription named(
 }
 
 class Recorded {
-  Recorded(this.id, this.at, this.payload, this.repeat, this.mode);
+  Recorded(this.id, this.at, this.payload, this.repeat, this.mode, this.title);
   final int id;
   final tz.TZDateTime at;
   final String? payload;
   final DateTimeComponents? repeat;
   final AndroidScheduleMode mode;
+  final String? title;
 }
 
 class Scheduler implements NotificationScheduler {
@@ -93,6 +95,7 @@ class Scheduler implements NotificationScheduler {
         payload,
         matchDateTimeComponents,
         androidScheduleMode,
+        title,
       ),
     );
   }
@@ -352,6 +355,16 @@ void main() {
       dir = await Directory.systemTemp.createTemp('reminder_');
       Hive.init(dir.path);
       settings = await Hive.openBox(HiveService.settingsBoxName);
+      await settings.put(
+        'verified_premium_entitlement',
+        jsonEncode({
+          'com.mb.pm.subscriptiontracker.premium.lifetime': {
+            'productId': 'com.mb.pm.subscriptiontracker.premium.lifetime',
+            'expiresAt': null,
+            'verifiedAt': DateTime.now().toUtc().toIso8601String(),
+          },
+        }),
+      );
       scheduler = Scheduler();
       service = NotificationService.forTesting(
         scheduler,
@@ -363,6 +376,23 @@ void main() {
       await Hive.close();
       await dir.delete(recursive: true);
     });
+    test(
+      'free plan keeps usage reminders but suppresses renewal reminders',
+      () async {
+        await settings.put('verified_premium_entitlement', '{}');
+        await settings.put('usage_notifications_enabled', true);
+        await service.rescheduleAll([named('free', usage: 'Every 1 day')]);
+        expect(scheduler.events, isNotEmpty);
+        expect(
+          scheduler.events.every((event) => event.payload == 'free'),
+          isTrue,
+        );
+        expect(
+          scheduler.events.every((event) => event.title!.startsWith('Using ')),
+          isTrue,
+        );
+      },
+    );
     test(
       'uses one-shot dates, inexact mode, payloads, unique IDs and global capacity',
       () async {

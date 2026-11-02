@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../../core/presentation/widgets/bounceable.dart';
@@ -44,30 +45,56 @@ class HomeScreen extends ConsumerWidget {
     return Scaffold(
       backgroundColor: const Color(0xFF000000),
       appBar: AppBar(
-        title: GestureDetector(
+        title: Bounceable(
           onTap: () => context.push('/guide'),
-          child: const Row(
-            children: [
-              Text('💁‍♂️', style: TextStyle(fontSize: 24)),
-              SizedBox(width: 8),
-              Text(
-                'Guide me',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 20,
+          scaleFactor: 0.96,
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(6, 5, 12, 5),
+            decoration: BoxDecoration(
+              color: const Color(0xFF17171C),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: const Color(0xFF35333F)),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Image.asset(
+                  'assets/illustrations/guide-button.png',
+                  width: 32,
+                  height: 32,
+                  fit: BoxFit.contain,
+                  cacheWidth: 128,
                 ),
-              ),
-            ],
+                const SizedBox(width: 7),
+                const Text(
+                  'Guide me',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 17,
+                    letterSpacing: -0.2,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
         backgroundColor: Colors.transparent,
         centerTitle: false,
         actions: [
+          IconButton(
+            tooltip: 'Add subscription',
+            onPressed: () => context.push('/add'),
+            icon: const Icon(CupertinoIcons.add, size: 25),
+            color: const Color(0xFF9B8CFF),
+          ),
           TextButton(
-            onPressed: () => Navigator.of(
-              context,
-            ).push(MaterialPageRoute(builder: (_) => const PaywallScreen())),
+            onPressed: () => Navigator.of(context, rootNavigator: true).push(
+              MaterialPageRoute<void>(
+                fullscreenDialog: true,
+                builder: (_) => const PaywallScreen(),
+              ),
+            ),
             child: const Text('Upgrade'),
           ),
         ],
@@ -666,6 +693,7 @@ class HomeScreen extends ConsumerWidget {
                           iconCodePoint: sub.iconCodePoint,
                           colorValue: sub.colorValue,
                           imagePath: sub.imagePath,
+                          logoAssetPath: sub.logoAssetPath,
                           size: 34,
                         ),
                         title: Text(
@@ -743,6 +771,7 @@ class HomeScreen extends ConsumerWidget {
                               iconCodePoint: sub.iconCodePoint,
                               colorValue: sub.colorValue,
                               imagePath: sub.imagePath,
+                              logoAssetPath: sub.logoAssetPath,
                               size: 34,
                             ),
                             title: Text(
@@ -774,16 +803,11 @@ class HomeScreen extends ConsumerWidget {
                 ),
               ],
               const SliverPadding(
-                padding: EdgeInsets.only(bottom: 80),
-              ), // Space for FAB
+                padding: EdgeInsets.only(bottom: 24),
+              ),
             ],
           );
         },
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () => context.push('/add'),
-        backgroundColor: Colors.purple,
-        child: const Icon(Icons.add, color: Colors.white),
       ),
     );
   }

@@ -77,7 +77,7 @@ void main() {
       },
     );
   }
-  testWidgets('valid rates allow totals with provider attribution', (
+  testWidgets('valid rates allow totals without adding a bottom attribution', (
     tester,
   ) async {
     final router = GoRouter(
@@ -102,7 +102,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Verified total'), findsOneWidget);
-    expect(find.text('Estimated rates by ExchangeRate-API'), findsOneWidget);
+    expect(find.text('Estimated rates by ExchangeRate-API'), findsNothing);
     expect(tester.takeException(), null);
   });
 }

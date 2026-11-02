@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import {AppStoreServerAPIClient,Environment,SignedDataVerifier} from '@apple/app-store-server-library';
 import {google} from 'googleapis';
-import {products,bundleId,appleEntitlement,googleEntitlement} from './entitlements.mjs';
+import {products,bundleId,lifetimeProductId,appleLifetimeEntitlement,appleEntitlement,googleEntitlement} from './entitlements.mjs';
 
 const root=path.dirname(fileURLToPath(import.meta.url));
 let android;
@@ -14,10 +14,12 @@ function googleClient() {
 }
 function appleClients(environment) {
  const appAppleId=Number(process.env.APPLE_APP_ID);
- if(!process.env.APPLE_KEY_ID || !process.env.APPLE_ISSUER_ID || !process.env.APPLE_PRIVATE_KEY_PATH || !appAppleId) throw new Error('Apple credentials not configured');
+ const privateKey=process.env.APPLE_PRIVATE_KEY?.replace(/\\n/g,'\n') ??
+  (process.env.APPLE_PRIVATE_KEY_PATH ? fs.readFileSync(process.env.APPLE_PRIVATE_KEY_PATH,'utf8') : null);
+ if(!process.env.APPLE_KEY_ID || !process.env.APPLE_ISSUER_ID || !privateKey || !appAppleId) throw new Error('Apple credentials not configured');
  const roots=fs.readdirSync(path.join(root,'certs')).filter(n=>n.endsWith('.cer')).map(n=>fs.readFileSync(path.join(root,'certs',n)));
  const verifier=new SignedDataVerifier(roots,true,environment,bundleId,appAppleId);
- const client=new AppStoreServerAPIClient(fs.readFileSync(process.env.APPLE_PRIVATE_KEY_PATH,'utf8'),process.env.APPLE_KEY_ID,process.env.APPLE_ISSUER_ID,bundleId,environment);
+ const client=new AppStoreServerAPIClient(privateKey,process.env.APPLE_KEY_ID,process.env.APPLE_ISSUER_ID,bundleId,environment);
  return {verifier,client};
 }
 async function verifyApple(body) {
@@ -31,6 +33,16 @@ async function verifyApple(body) {
    if(body.verificationData.split('.').length!==3) throw new Error('Signed StoreKit 2 transaction required');
    const original=await verifier.verifyAndDecodeTransaction(body.verificationData);
    if(original.productId!==body.productId || original.bundleId!==bundleId) throw new Error('Product mismatch');
+   if(body.productId===lifetimeProductId) {
+    // Non-consumables don't have subscription status. Ask Apple for the
+    // current signed transaction so refunds/revocations are reflected too.
+    if(!original.transactionId) throw new Error('Missing transaction');
+    const current=await client.getTransactionInfo(original.transactionId);
+    if(typeof current.signedTransactionInfo!=='string') throw new Error('Missing signed transaction');
+    const transaction=await verifier.verifyAndDecodeTransaction(current.signedTransactionInfo);
+    if(transaction.transactionId!==original.transactionId) throw new Error('Transaction mismatch');
+    return appleLifetimeEntitlement(transaction,body.productId);
+   }
    const transactionId=original.originalTransactionId ?? original.transactionId;
    if(!transactionId) throw new Error('Missing transaction');
    const statuses=await client.getAllSubscriptionStatuses(transactionId);
@@ -59,6 +71,21 @@ async function verifyGoogle(body) {
  return entitlement;
 }
 const buckets=new Map();
+export async function verifyEvidence(body,verify=async value=>value.source==='google_play'?verifyGoogle(value):verifyApple(value)) {
+ if(!body || !products.has(body.productId) || body.packageName!==bundleId ||
+    !['google_play','app_store'].includes(body.source) || typeof body.verificationData!=='string' || !body.verificationData.length) {
+  return {status:400,body:{error:'Invalid purchase evidence'}};
+ }
+ if(body.source==='google_play' && body.productId===lifetimeProductId) {
+  return {status:400,body:{error:'Product unavailable for this store'}};
+ }
+ try {
+  const entitlement=await Promise.race([verify(body),new Promise((_,reject)=>{const timer=setTimeout(()=>reject(new Error('Timeout')),12000);timer.unref();})]);
+  return {status:200,body:entitlement};
+ } catch {
+  return {status:503,body:{error:'Verification unavailable. Try again later.'}};
+ }
+}
 export function createServer(verify=async body=>body.source==='google_play'?verifyGoogle(body):verifyApple(body)) {
  return http.createServer(async(req,res)=>{
   const send=(status,data)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(data));};
@@ -79,10 +106,8 @@ export function createServer(verify=async body=>body.source==='google_play'?veri
    let length=0;const chunks=[];
    for await(const chunk of req){length+=chunk.length;if(length>256*1024){send(413,{error:'Request too large'});return;}chunks.push(chunk);}
    let body;try{body=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{return send(400,{error:'Invalid JSON'});}
-   if(!body || !products.has(body.productId) || body.packageName!==bundleId ||
-      !['google_play','app_store'].includes(body.source) || typeof body.verificationData!=='string' || !body.verificationData.length) return send(400,{error:'Invalid purchase evidence'});
-   const entitlement=await Promise.race([verify(body),new Promise((_,reject)=>{const timer=setTimeout(()=>reject(new Error('Timeout')),12000);timer.unref();})]);
-   return send(200,entitlement);
+   const result=await verifyEvidence(body,verify);
+   return send(result.status,result.body);
   } catch { return send(503,{error:'Verification unavailable. Try again later.'}); }
  });
 }

@@ -6,9 +6,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_mlkit_document_scanner/google_mlkit_document_scanner.dart';
 
 import '../../../core/constants/theme.dart';
+import '../../../core/database/hive_service.dart';
+import '../../../core/markets/supported_market.dart';
 import '../data/service_repository.dart';
 import '../application/statement_parser_service.dart';
 import '../../../../core/presentation/widgets/bounceable.dart';
+import '../../../../core/presentation/widgets/ios_status_dialog.dart';
+import '../../../../core/presentation/premium_feature_gate.dart';
+import '../../paywall/data/premium_service.dart';
 
 class SubscriptionSelectionScreen extends ConsumerStatefulWidget {
   const SubscriptionSelectionScreen({super.key});
@@ -31,10 +36,24 @@ class _SubscriptionSelectionScreenState
     }
   }
 
+  Future<void> _openCustomSubscription() async {
+    if (!await PremiumAccess.require(context) || !mounted) return;
+    context.push(
+      '/add_subscription?t=${DateTime.now().millisecondsSinceEpoch}',
+      extra: {'isCustomSubscription': true},
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final repository = ref.watch(serviceRepositoryProvider);
     final filteredServices = repository.searchServices(_searchQuery);
+    final market = SupportedMarket.byCode(
+      HiveService.settingsBox.get('selected_market_code_v1') as String?,
+    );
+    final serviceHeading = market?.code == SupportedMarket.other.code
+        ? 'SERVICES AVAILABLE WORLDWIDE'
+        : 'SERVICES IN ${market?.name.toUpperCase() ?? 'YOUR REGION'}';
 
     return WillPopScope(
       onWillPop: () async {
@@ -72,25 +91,26 @@ class _SubscriptionSelectionScreenState
                     icon: Icons.description,
                     color: Colors.deepPurpleAccent,
                     title: 'Import a file',
-                    subtitle: 'Bank statement or spreadsheet (PDF or CSV)',
+                    subtitle:
+                        'Bank statement or spreadsheet (PDF, CSV, or Excel)',
                     isLocked: false,
                     onTap: _importFile,
                   ),
                   const Divider(height: 30, color: Colors.white10),
-                  _buildOptionTile(
-                    icon: Icons.add,
-                    color: Colors.deepPurple,
-                    title: 'Custom subscription',
-                    subtitle: null,
-                    onTap: () {
-                      context.push(
-                        '/add_subscription?t=${DateTime.now().millisecondsSinceEpoch}',
-                      );
-                    },
+                  ListenableBuilder(
+                    listenable: PremiumService(),
+                    builder: (context, _) => _buildOptionTile(
+                      icon: Icons.add,
+                      color: Colors.deepPurple,
+                      title: 'Custom subscription',
+                      subtitle: null,
+                      isLocked: !PremiumAccess.isPremium,
+                      onTap: _openCustomSubscription,
+                    ),
                   ),
                   const SizedBox(height: 20),
-                  const Text(
-                    'STREAMING',
+                  Text(
+                    serviceHeading,
                     style: TextStyle(
                       color: Colors.grey,
                       fontSize: 12,
@@ -108,6 +128,8 @@ class _SubscriptionSelectionScreenState
                             'name': service.name,
                             'iconCodePoint': service.iconCodePoint,
                             'colorValue': service.colorValue,
+                            'logoAssetPath': service.logoAssetPath,
+                            'category': _categoryFor(service.categoryId),
                           },
                         );
                       },
@@ -133,11 +155,25 @@ class _SubscriptionSelectionScreenState
                               shape: BoxShape.circle,
                             ),
                             alignment: Alignment.center,
-                            child: Icon(
-                              service.icon,
-                              color: service.color,
-                              size: 24,
-                            ),
+                            child: service.logoAssetPath == null
+                                ? Icon(
+                                    service.icon,
+                                    color: service.color,
+                                    size: 24,
+                                  )
+                                : ClipOval(
+                                    child: Image.asset(
+                                      service.logoAssetPath!,
+                                      width: 48,
+                                      height: 48,
+                                      fit: BoxFit.contain,
+                                      errorBuilder: (_, _, _) => Icon(
+                                        service.icon,
+                                        color: service.color,
+                                        size: 24,
+                                      ),
+                                    ),
+                                  ),
                           ),
                           title: Text(
                             service.name,
@@ -184,37 +220,73 @@ class _SubscriptionSelectionScreenState
     );
   }
 
+  String _categoryFor(String? categoryId) {
+    final category = switch (categoryId) {
+      'video_streaming' ||
+      'live_tv_cable_dth' ||
+      'sports_streaming' => 'Streaming',
+      'music_streaming' || 'audio_podcasts' => 'Music',
+      'gaming' => 'Gaming',
+      'electricity' ||
+      'gas_lpg' ||
+      'water_sewer' ||
+      'waste_recycling' ||
+      'mobile_postpaid' ||
+      'mobile_prepaid_auto' ||
+      'broadband' ||
+      'landline_voip' ||
+      'district_heating' => 'Utilities',
+      _ => 'Other',
+    };
+    return HiveService.categoriesBox.values.any((item) => item.name == category)
+        ? category
+        : 'Other';
+  }
+
   Future<void> _importFile() async {
+    var processingVisible = false;
+
+    Future<void> closeProcessingDialog() async {
+      if (!processingVisible || !mounted) return;
+      dismissIosProcessingDialog(context);
+      processingVisible = false;
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+    }
+
     try {
-      // Show loading
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Processing file...'),
-            duration: Duration(seconds: 1),
-          ),
-        );
-      }
-
-      final results = await ref
+      final import = await ref
           .read(statementParserServiceProvider)
-          .pickAndParseFile();
-
-      if (mounted) {
-        if (results.isNotEmpty) {
-          context.push('/detected_subscriptions', extra: results);
-        } else {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('No recurring subscriptions found.')),
+          .pickAndParseFile(
+            onFileSelected: () async {
+              if (!mounted) return;
+              processingVisible = true;
+              await presentIosProcessingDialog(context);
+            },
           );
-        }
+
+      await closeProcessingDialog();
+      if (!mounted || import == null) return;
+      if (import.subscriptions.isNotEmpty) {
+        context.push('/detected_subscriptions', extra: import);
+      } else {
+        final message = import.transactions.isEmpty
+            ? 'No transaction rows could be identified.'
+            : '${import.transactions.length} transactions were read, but none matched a recurring schedule. Review the statement dates and merchant names.';
+        await showIosMessageDialog(
+          context,
+          title: 'No subscriptions found',
+          message: message,
+        );
       }
     } catch (e) {
       debugPrint('Error importing file: $e');
+      await closeProcessingDialog();
       if (mounted) {
-        ScaffoldMessenger.of(
+        await showIosMessageDialog(
           context,
-        ).showSnackBar(SnackBar(content: Text('Import failed: $e')));
+          title: 'Unable to import file',
+          message: '$e',
+        );
       }
     }
   }
@@ -302,9 +374,11 @@ class _SubscriptionSelectionScreenState
     } catch (e) {
       debugPrint('Error scanning: $e');
       if (mounted) {
-        ScaffoldMessenger.of(
+        await showIosMessageDialog(
           context,
-        ).showSnackBar(SnackBar(content: Text('Scan failed: $e')));
+          title: 'Unable to scan document',
+          message: '$e',
+        );
       }
     }
   }
@@ -318,7 +392,7 @@ class _SubscriptionSelectionScreenState
     VoidCallback? onTap,
   }) {
     return Bounceable(
-      onTap: isLocked ? null : onTap,
+      onTap: onTap,
       scaleFactor: 0.98,
       child: Container(
         margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),

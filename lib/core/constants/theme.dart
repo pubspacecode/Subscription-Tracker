@@ -15,6 +15,30 @@ class AppTheme {
     pageTransitionsTheme: AppTransitions.pageTransitionsTheme,
     scaffoldBackgroundColor: const Color(0xFF121212),
     textTheme: ThemeData.dark().textTheme,
+    dialogTheme: DialogThemeData(
+      backgroundColor: const Color(0xFF1C1C1E),
+      surfaceTintColor: Colors.transparent,
+      elevation: 18,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      titleTextStyle: const TextStyle(
+        color: Colors.white,
+        fontSize: 19,
+        fontWeight: FontWeight.w600,
+      ),
+      contentTextStyle: const TextStyle(
+        color: Color(0xFFB8B8C0),
+        fontSize: 15,
+        height: 1.45,
+      ),
+      actionsPadding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(
+        foregroundColor: const Color(0xFF9B8CFF),
+        textStyle: const TextStyle(fontWeight: FontWeight.w600),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+    ),
     appBarTheme: const AppBarTheme(
       backgroundColor: Colors.transparent,
       elevation: 0,

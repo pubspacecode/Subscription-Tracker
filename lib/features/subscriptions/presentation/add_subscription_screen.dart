@@ -8,14 +8,16 @@ import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 
 import '../application/subscription_parser_service.dart';
+import '../application/statement_parser_service.dart';
 
 import '../../../core/presentation/widgets/bounceable.dart';
 import '../../../core/presentation/widgets/subscription_icon.dart';
-import '../../paywall/presentation/paywall_screen.dart';
 import '../../paywall/data/premium_service.dart';
 import '../data/subscription_model.dart';
 import '../data/subscription_repository.dart';
 import '../../../core/presentation/widgets/primary_button.dart';
+import '../../../core/presentation/widgets/ios_status_dialog.dart';
+import '../../../core/presentation/premium_feature_gate.dart';
 import '../../../core/database/hive_service.dart';
 import '../../settings/presentation/lists_screen.dart';
 import '../../settings/presentation/categories_screen.dart';
@@ -27,10 +29,13 @@ class AddSubscriptionScreen extends ConsumerStatefulWidget {
   final String? initialName;
   final int? initialIconCodePoint;
   final int? initialColorValue;
+  final String? initialCategory;
   final String? initialAmount;
   final DateTime? initialNextRenewalDate;
   final String? initialImagePath;
+  final String? initialLogoAssetPath;
   final bool shouldParse;
+  final bool isCustomSubscription;
 
   const AddSubscriptionScreen({
     super.key,
@@ -38,10 +43,13 @@ class AddSubscriptionScreen extends ConsumerStatefulWidget {
     this.initialName,
     this.initialIconCodePoint,
     this.initialColorValue,
+    this.initialCategory,
     this.initialAmount,
     this.initialNextRenewalDate,
     this.initialImagePath,
+    this.initialLogoAssetPath,
     this.shouldParse = false,
+    this.isCustomSubscription = false,
   });
 
   @override
@@ -70,6 +78,7 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
   String _listName = 'Personal'; // Default
   int? _iconCodePoint;
   int? _colorValue;
+  String? _logoAssetPath;
   XFile? _imageFile;
   bool _isAnalyzing = false;
 
@@ -107,6 +116,8 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
     _iconCodePoint =
         widget.subscription?.iconCodePoint ?? widget.initialIconCodePoint;
     _colorValue = widget.subscription?.colorValue ?? widget.initialColorValue;
+    _logoAssetPath =
+        widget.subscription?.logoAssetPath ?? widget.initialLogoAssetPath;
 
     if (widget.subscription?.imagePath != null) {
       _imageFile = XFile(widget.subscription!.imagePath!);
@@ -140,6 +151,12 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
       else if (days == 7)
         _selectedNotificationOption = '1 week before';
     } else {
+      if (widget.initialCategory != null &&
+          HiveService.categoriesBox.values.any(
+            (category) => category.name == widget.initialCategory,
+          )) {
+        _category = widget.initialCategory!;
+      }
       // Set defaults from Hive if available
       if (HiveService.listsBox.isNotEmpty) {
         _listName = HiveService.listsBox.values.first.name;
@@ -181,7 +198,11 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
               data.detectedSubscriptions!.isNotEmpty) {
             context.push(
               '/detected_subscriptions',
-              extra: data.detectedSubscriptions,
+              extra: StatementImportResult(
+                transactions: const [],
+                subscriptions: data.detectedSubscriptions!,
+                isDirectSubscriptionList: false,
+              ),
             );
             return;
           }
@@ -576,7 +597,9 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
     );
   }
 
-  void _showNotificationPicker() {
+  Future<void> _showNotificationPicker() async {
+    if (!await PremiumAccess.require(context)) return;
+    if (mounted) setState(() {});
     _showPicker(
       title: 'Notification',
       items: _notificationOptions,
@@ -772,38 +795,23 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
       if (mounted && image != null) setState(() => _imageFile = image);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Unable to open the camera or photo picker. Check access in device Settings.',
-            ),
-          ),
+        await showAppFeedback(
+          context,
+          'Unable to open the camera or photo picker. Check access in device Settings.',
+          title: 'Unable to open photos',
         );
       }
     }
   }
 
-  void _saveSubscription() {
+  Future<void> _saveSubscription() async {
+    if (widget.isCustomSubscription && !await PremiumAccess.require(context))
+      return;
     if (!_formKey.currentState!.validate()) {
-      showDialog(
-        context: context,
-        builder: (context) => AlertDialog(
-          backgroundColor: const Color(0xFF1C1C1E),
-          title: const Text(
-            'Missing Information',
-            style: TextStyle(color: Colors.white),
-          ),
-          content: const Text(
-            'Please enter a Name and Amount for the subscription.',
-            style: TextStyle(color: Colors.white70),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('OK', style: TextStyle(color: Colors.purple)),
-            ),
-          ],
-        ),
+      await showIosMessageDialog(
+        context,
+        title: 'Missing Information',
+        message: 'Please enter a Name and Amount for the subscription.',
       );
       return;
     }
@@ -818,11 +826,8 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
         .length;
     if ((widget.subscription == null || !widget.subscription!.isInBox) &&
         !PremiumService().isPremium &&
-        currentCount >= 5) {
-      Navigator.of(
-        context,
-      ).push(MaterialPageRoute(builder: (_) => const PaywallScreen()));
-      return;
+        currentCount >= PremiumService.freeActiveSubscriptionLimit) {
+      if (!await PremiumAccess.require(context)) return;
     }
 
     // 2. Check for duplicate name (case-insensitive, exclude self if editing)
@@ -833,44 +838,15 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
     );
 
     if (isDuplicate) {
-      showDialog(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          backgroundColor: const Color(0xFF1C1C1E),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-          ),
-          title: const Text(
-            'Duplicate Name',
-            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-          ),
-          content: const Text(
-            'A subscription with this name already exists. Save anyway?',
-            style: TextStyle(color: Colors.white70, fontSize: 14),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel', style: TextStyle(color: Colors.grey)),
-            ),
-            TextButton(
-              onPressed: () {
-                Navigator.pop(ctx);
-                _performSave();
-              },
-              child: const Text(
-                'Save Anyway',
-                style: TextStyle(
-                  color: Colors.purple,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-          ],
-        ),
+      final saveAnyway = await showAppConfirmationDialog(
+        context,
+        title: 'Duplicate Name',
+        message: 'A subscription with this name already exists. Save anyway?',
+        confirmLabel: 'Save Anyway',
       );
+      if (saveAnyway == true) await _performSave();
     } else {
-      _performSave();
+      await _performSave();
     }
   }
 
@@ -921,12 +897,14 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
           listName: _listName,
           iconCodePoint: _iconCodePoint,
           colorValue: _colorValue,
+          logoAssetPath: _logoAssetPath,
           imagePath: await ImageStore.persist(_imageFile?.path),
           recurrenceFrequency: _recurrenceFrequency,
           recurrencePeriod: _recurrencePeriod,
           startDate: _startDate,
           usageNotificationFrequency: _usageNotificationFrequency,
           renewalReminderDays: daysBefore,
+          isCustom: widget.isCustomSubscription,
         );
 
         await repository.addSubscription(newSubscription);
@@ -954,6 +932,7 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
         edited.listName = _listName;
         edited.iconCodePoint = _iconCodePoint;
         edited.colorValue = _colorValue;
+        edited.logoAssetPath = _logoAssetPath;
         edited.imagePath = await ImageStore.persist(_imageFile?.path);
         edited.recurrenceFrequency = _recurrenceFrequency;
         edited.recurrencePeriod = _recurrencePeriod;
@@ -967,10 +946,13 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
       if (!mounted) return;
       final reminderWarning = NotificationService().warning.value;
       if (reminderWarning != null && _reminderEnabled) {
-        ScaffoldMessenger.of(
+        await showAppFeedback(
           context,
-        ).showSnackBar(SnackBar(content: Text('Saved. $reminderWarning')));
+          'Saved. $reminderWarning',
+          title: 'Subscription saved',
+        );
       }
+      if (!mounted) return;
       if (isNew) {
         // Adding: Go back (returns true to indicate success)
         context.pop(true);
@@ -980,9 +962,11 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
+        await showAppFeedback(
           context,
-        ).showSnackBar(SnackBar(content: Text('Could not save: $error')));
+          'Could not save: $error',
+          title: 'Could not save subscription',
+        );
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -1059,6 +1043,7 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
                                   : null),
                           colorValue: _colorValue,
                           imagePath: _imageFile?.path,
+                          logoAssetPath: _logoAssetPath,
                           size: 50,
                         );
                       },
@@ -1329,6 +1314,9 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
                   _buildRowItem(
                     'Renewal Notification',
                     trailingText: _selectedNotificationOption,
+                    trailing: PremiumAccess.isPremium
+                        ? null
+                        : premiumLockIcon(size: 15),
                     hasArrow: true,
                     onTap: _showNotificationPicker,
                   ),
@@ -1433,30 +1421,50 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
         child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
-              title,
-              style: const TextStyle(color: Colors.white, fontSize: 16),
+            Expanded(
+              child: Text(
+                title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white, fontSize: 16),
+              ),
             ),
-            Row(
-              children: [
-                if (trailingText != null)
-                  Text(
-                    trailingText,
-                    style: const TextStyle(color: Colors.grey, fontSize: 16),
-                  ),
-                if (trailing != null) trailing,
-                if (hasArrow)
-                  const Padding(
-                    padding: EdgeInsets.only(left: 8.0),
-                    child: Icon(
-                      Icons.chevron_right,
-                      color: Colors.grey,
-                      size: 20,
+            const SizedBox(width: 8),
+            Flexible(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (trailingText != null)
+                    Flexible(
+                      child: Text(
+                        trailingText,
+                        maxLines: 1,
+                        softWrap: false,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.end,
+                        style: const TextStyle(
+                          color: Colors.grey,
+                          fontSize: 16,
+                        ),
+                      ),
                     ),
-                  ),
-              ],
+                  if (trailing != null)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 5),
+                      child: trailing,
+                    ),
+                  if (hasArrow)
+                    const Padding(
+                      padding: EdgeInsets.only(left: 8.0),
+                      child: Icon(
+                        Icons.chevron_right,
+                        color: Colors.grey,
+                        size: 20,
+                      ),
+                    ),
+                ],
+              ),
             ),
           ],
         ),

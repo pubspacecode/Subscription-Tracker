@@ -6,8 +6,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_mlkit_document_scanner/google_mlkit_document_scanner.dart';
 
 import '../../../../core/presentation/widgets/bounceable.dart';
+import '../../../../core/presentation/widgets/ios_status_dialog.dart';
 import '../application/statement_parser_service.dart';
 import 'guide_detail_screen.dart';
+import '../../../../core/presentation/premium_feature_gate.dart';
 
 class GuideScreen extends ConsumerStatefulWidget {
   const GuideScreen({super.key});
@@ -67,43 +69,59 @@ class _GuideScreenState extends ConsumerState<GuideScreen> {
     } catch (e) {
       debugPrint('Error scanning: $e');
       if (mounted) {
-        ScaffoldMessenger.of(
+        await showIosMessageDialog(
           context,
-        ).showSnackBar(SnackBar(content: Text('Scan failed: $e')));
+          title: 'Unable to scan document',
+          message: '$e',
+        );
       }
     }
   }
 
   Future<void> _importFile() async {
+    var processingVisible = false;
+
+    Future<void> closeProcessingDialog() async {
+      if (!processingVisible || !mounted) return;
+      dismissIosProcessingDialog(context);
+      processingVisible = false;
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+    }
+
     try {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Processing file...'),
-            duration: Duration(seconds: 1),
-          ),
-        );
-      }
-
-      final results = await ref
+      final import = await ref
           .read(statementParserServiceProvider)
-          .pickAndParseFile();
+          .pickAndParseFile(
+            onFileSelected: () async {
+              if (!mounted) return;
+              processingVisible = true;
+              await presentIosProcessingDialog(context);
+            },
+          );
 
-      if (mounted) {
-        if (results.isNotEmpty) {
-          context.push('/detected_subscriptions', extra: results);
+      await closeProcessingDialog();
+      if (mounted && import != null) {
+        if (import.subscriptions.isNotEmpty) {
+          context.push('/detected_subscriptions', extra: import);
         } else {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('No recurring subscriptions found.')),
+          await showIosMessageDialog(
+            context,
+            title: 'No subscriptions found',
+            message: import.transactions.isEmpty
+                ? 'No transaction rows could be identified.'
+                : '${import.transactions.length} transactions were read, but no recurring schedule was found.',
           );
         }
       }
     } catch (e) {
       debugPrint('Error importing file: $e');
+      await closeProcessingDialog();
       if (mounted) {
-        ScaffoldMessenger.of(
+        await showIosMessageDialog(
           context,
-        ).showSnackBar(SnackBar(content: Text('Import failed: $e')));
+          title: 'Unable to import file',
+          message: '$e',
+        );
       }
     }
   }
@@ -157,21 +175,27 @@ class _GuideScreenState extends ConsumerState<GuideScreen> {
                 title: 'Manual Selection',
                 steps: [
                   GuideStep(
+                    title: 'Choose from the catalog',
                     description:
                         'Browse our curated list of popular services. We have hundreds of icons and colors ready for you.',
                     icon: Icons.list_alt,
+                    imagePath: 'assets/guides/manual-selection-1.png',
                     color: Colors.blueAccent,
                   ),
                   GuideStep(
+                    title: 'Select your service',
                     description:
                         'Select your service from the list. It will auto-fill the name, icon, and default color.',
                     icon: Icons.touch_app,
+                    imagePath: 'assets/guides/manual-selection-2.png',
                     color: Colors.blueAccent,
                   ),
                   GuideStep(
+                    title: 'Confirm the details',
                     description:
                         'Enter the amount and billing cycle, and you are done!',
                     icon: Icons.check_circle,
+                    imagePath: 'assets/guides/manual-selection-3.png',
                     color: Colors.blueAccent,
                   ),
                 ],
@@ -189,27 +213,37 @@ class _GuideScreenState extends ConsumerState<GuideScreen> {
                 title: 'Manual Entry',
                 steps: [
                   GuideStep(
+                    title: 'Create a custom service',
                     description:
                         'Can\'t find your service in our list? No problem. Create a custom subscription from scratch.',
                     icon: Icons.edit_note,
+                    imagePath: 'assets/guides/manual-entry-1.png',
                     color: Colors.orangeAccent,
                   ),
                   GuideStep(
+                    title: 'Make it recognizable',
                     description:
                         'Enter the name, amount, and choose a custom icon and color to make it yours.',
                     icon: Icons.palette,
+                    imagePath: 'assets/guides/manual-entry-2.png',
                     color: Colors.orangeAccent,
                   ),
                   GuideStep(
+                    title: 'Set the schedule',
                     description:
                         'Set the billing cycle and renewal date to keep track specifically for your needs.',
                     icon: Icons.calendar_today,
+                    imagePath: 'assets/guides/manual-entry-3.png',
                     color: Colors.orangeAccent,
                   ),
                 ],
-                onStart: () => context.push(
-                  '/add_subscription?t=${DateTime.now().millisecondsSinceEpoch}',
-                ),
+                onStart: () async {
+                  if (!await PremiumAccess.require(context) || !mounted) return;
+                  context.push(
+                    '/add_subscription?t=${DateTime.now().millisecondsSinceEpoch}',
+                    extra: {'isCustomSubscription': true},
+                  );
+                },
               ),
             ),
             const SizedBox(height: 16),
@@ -223,21 +257,27 @@ class _GuideScreenState extends ConsumerState<GuideScreen> {
                 title: 'Import from Photo',
                 steps: [
                   GuideStep(
+                    title: 'Scan a bill or receipt',
                     description:
                         'Using generic ML models, we can scan your paper bills or receipts.',
                     icon: Icons.camera_alt,
+                    imagePath: 'assets/guides/photo-import-1.png',
                     color: Colors.purpleAccent,
                   ),
                   GuideStep(
+                    title: 'Keep the document clear',
                     description:
                         'Take a clear photo of your renewal notice or receipt.',
                     icon: Icons.crop_free,
+                    imagePath: 'assets/guides/photo-import-2.png',
                     color: Colors.purpleAccent,
                   ),
                   GuideStep(
+                    title: 'Review extracted details',
                     description:
                         'Our AI will try to detect the Service Name, Amount, and Next Renewal Date for you.',
                     icon: Icons.auto_awesome,
+                    imagePath: 'assets/guides/photo-import-3.png',
                     color: Colors.purpleAccent,
                   ),
                 ],
@@ -255,21 +295,27 @@ class _GuideScreenState extends ConsumerState<GuideScreen> {
                 title: 'Import from File',
                 steps: [
                   GuideStep(
+                    title: 'Select your statement',
                     description:
                         'Have a bank statement PDF or CSV? We can analyze it to find all your subscriptions at once.',
                     icon: Icons.upload_file,
+                    imagePath: 'assets/guides/file-import-1.png',
                     color: Colors.greenAccent,
                   ),
                   GuideStep(
+                    title: 'Processed privately',
                     description:
                         'Upload your file. We process it securely on your device—no data leaves your phone.',
                     icon: Icons.shield,
+                    imagePath: 'assets/guides/file-import-2.png',
                     color: Colors.greenAccent,
                   ),
                   GuideStep(
+                    title: 'Review recurring payments',
                     description:
                         'Review the detected recurring payments and add them to your tracker in one click.',
                     icon: Icons.playlist_add_check,
+                    imagePath: 'assets/guides/file-import-3.png',
                     color: Colors.greenAccent,
                   ),
                 ],
@@ -294,14 +340,18 @@ class _GuideScreenState extends ConsumerState<GuideScreen> {
       scaleFactor: 0.98,
       child: Container(
         padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(borderRadius: BorderRadius.circular(20)),
+        decoration: BoxDecoration(
+          color: const Color(0xFF17171C),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: const Color(0xFF29282F)),
+        ),
         child: Row(
           children: [
             Container(
               width: 50,
               height: 50,
               decoration: BoxDecoration(
-                color: color.withOpacity(0.2),
+                color: color.withValues(alpha: 0.18),
                 shape: BoxShape.circle,
               ),
               alignment: Alignment.center,
@@ -324,7 +374,7 @@ class _GuideScreenState extends ConsumerState<GuideScreen> {
                   Text(
                     subtitle,
                     style: TextStyle(
-                      color: Colors.white.withOpacity(0.6),
+                      color: Colors.white.withValues(alpha: 0.62),
                       fontSize: 13,
                     ),
                   ),

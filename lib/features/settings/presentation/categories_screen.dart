@@ -1,5 +1,6 @@
 import 'package:subscription_tracker/core/presentation/app_icons.dart';
 import 'package:flutter/material.dart';
+import '../../../../core/presentation/widgets/ios_status_dialog.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:intl/intl.dart';
@@ -29,7 +30,10 @@ class _CategoriesScreenState extends ConsumerState<CategoriesScreen> {
           icon: const Icon(Icons.arrow_back_ios, color: Colors.white),
           onPressed: () => Navigator.pop(context),
         ),
-        title: const Text('Categories', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        title: const Text(
+          'Categories',
+          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+        ),
         centerTitle: false,
         actions: [
           Container(
@@ -37,11 +41,22 @@ class _CategoriesScreenState extends ConsumerState<CategoriesScreen> {
             child: TextButton.icon(
               onPressed: () => _showAddEditCategorySheet(context),
               icon: const Icon(Icons.add, color: Colors.white),
-              label: const Text('Add', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+              label: const Text(
+                'Add',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
               style: TextButton.styleFrom(
                 backgroundColor: const Color(0xFF2C2C2E),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
               ),
             ),
           ),
@@ -60,7 +75,8 @@ class _CategoriesScreenState extends ConsumerState<CategoriesScreen> {
             child: ValueListenableBuilder(
               valueListenable: HiveService.categoriesBox.listenable(),
               builder: (context, Box<CategoryModel> box, _) {
-                final categories = box.values.toList()..sort((a, b) => a.order.compareTo(b.order));
+                final categories = box.values.toList()
+                  ..sort((a, b) => a.order.compareTo(b.order));
                 final selectedCurrency = ref.watch(currencyProvider);
                 final exchangeRatesAsync = ref.watch(exchangeRateProvider);
                 final currencyService = ref.watch(currencyServiceProvider);
@@ -97,15 +113,11 @@ class _CategoriesScreenState extends ConsumerState<CategoriesScreen> {
   }
 
   Future<void> _updateCategoryOrder(List<CategoryModel> reordered) async {
-      for (int i = 0; i < reordered.length; i++) {
-          final item = reordered[i];
-          final updated = CategoryModel(
-              id: item.id, 
-              name: item.name, 
-              order: i
-          );
-          await HiveService.categoriesBox.put(item.key, updated);
-      }
+    for (int i = 0; i < reordered.length; i++) {
+      final item = reordered[i];
+      final updated = CategoryModel(id: item.id, name: item.name, order: i);
+      await HiveService.categoriesBox.put(item.key, updated);
+    }
   }
 
   Widget _buildCategoryGroup(
@@ -124,19 +136,23 @@ class _CategoriesScreenState extends ConsumerState<CategoriesScreen> {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-               Row(
+              Row(
                 children: [
                   const Icon(Icons.drag_handle, color: Colors.grey),
                   const SizedBox(width: 12),
                   Text(
                     category.name,
-                    style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                 ],
               ),
               IconButton(
                 icon: const Icon(Icons.more_horiz, color: Colors.white),
-                 onPressed: () => _showEditMenu(context, category),
+                onPressed: () => _showEditMenu(context, category),
               ),
             ],
           ),
@@ -145,19 +161,27 @@ class _CategoriesScreenState extends ConsumerState<CategoriesScreen> {
         ValueListenableBuilder(
           valueListenable: HiveService.subscriptionBox.listenable(),
           builder: (context, Box<Subscription> box, _) {
-            final subs = box.values.where((s) => s.category == category.name && s.isActive && !s.isDeleted).toList();
-            
+            final subs = box.values
+                .where(
+                  (s) =>
+                      s.category == category.name && s.isActive && !s.isDeleted,
+                )
+                .toList();
+
             if (subs.isEmpty) {
-               return Padding(
-                 padding: const EdgeInsets.symmetric(horizontal: 16),
-                 child: Container(
+              return Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Container(
                   width: double.infinity,
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
                     color: const Color(0xFF1C1C1E).withOpacity(0.5),
                     borderRadius: BorderRadius.circular(16),
                   ),
-                  child: const Text('No subscriptions', style: TextStyle(color: Colors.grey)),
+                  child: const Text(
+                    'No subscriptions',
+                    style: TextStyle(color: Colors.grey),
+                  ),
                 ),
               );
             }
@@ -172,7 +196,10 @@ class _CategoriesScreenState extends ConsumerState<CategoriesScreen> {
                 itemBuilder: (context, index) {
                   final sub = subs[index];
                   final converted = currencyService.convert(
-                    sub.amount, sub.currency, selectedCurrency.code, rates,
+                    sub.amount,
+                    sub.currency,
+                    selectedCurrency.code,
+                    rates,
                   );
                   return Bounceable(
                     onTap: () => _showMoveToCategorySheet(context, sub),
@@ -184,25 +211,50 @@ class _CategoriesScreenState extends ConsumerState<CategoriesScreen> {
                       ),
                       child: Row(
                         children: [
-                           Container(
-                             width: 32,
-                             height: 32,
-                             decoration: BoxDecoration(
-                               color: sub.colorValue != null ? Color(sub.colorValue!) : Colors.grey[800],
-                               borderRadius: BorderRadius.circular(8),
-                             ),
-                             child: sub.iconCodePoint != null 
-                                 ? Icon(AppIcons.fromCodePoint(sub.iconCodePoint!), color: Colors.white, size: 20)
-                                 : Center(child: Text(sub.name[0], style: const TextStyle(color: Colors.white))),
-                           ),
-                           const SizedBox(width: 12),
-                           Expanded(
-                             child: Text(sub.name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
-                           ),
-                           Text(
-                             NumberFormat.simpleCurrency(name: selectedCurrency.code).format(converted),
-                             style: const TextStyle(color: Colors.grey, fontSize: 16),
-                           ),
+                          Container(
+                            width: 32,
+                            height: 32,
+                            decoration: BoxDecoration(
+                              color: sub.colorValue != null
+                                  ? Color(sub.colorValue!)
+                                  : Colors.grey[800],
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: sub.iconCodePoint != null
+                                ? Icon(
+                                    AppIcons.fromCodePoint(sub.iconCodePoint!),
+                                    color: Colors.white,
+                                    size: 20,
+                                  )
+                                : Center(
+                                    child: Text(
+                                      sub.name[0],
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              sub.name,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 16,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            NumberFormat.simpleCurrency(
+                              name: selectedCurrency.code,
+                            ).format(converted),
+                            style: const TextStyle(
+                              color: Colors.grey,
+                              fontSize: 16,
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -221,7 +273,9 @@ class _CategoriesScreenState extends ConsumerState<CategoriesScreen> {
     showModalBottomSheet(
       context: context,
       backgroundColor: const Color(0xFF1C1C1E),
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
       builder: (context) {
         return SafeArea(
           child: Column(
@@ -229,7 +283,10 @@ class _CategoriesScreenState extends ConsumerState<CategoriesScreen> {
             children: [
               ListTile(
                 leading: const Icon(Icons.edit, color: Colors.white),
-                title: const Text('Rename Category', style: TextStyle(color: Colors.white)),
+                title: const Text(
+                  'Rename Category',
+                  style: TextStyle(color: Colors.white),
+                ),
                 onTap: () {
                   Navigator.pop(context);
                   _showAddEditCategorySheet(context, category: category);
@@ -237,10 +294,13 @@ class _CategoriesScreenState extends ConsumerState<CategoriesScreen> {
               ),
               ListTile(
                 leading: const Icon(Icons.delete, color: Colors.red),
-                title: const Text('Delete Category', style: TextStyle(color: Colors.red)),
+                title: const Text(
+                  'Delete Category',
+                  style: TextStyle(color: Colors.red),
+                ),
                 onTap: () {
-                   Navigator.pop(context);
-                   _confirmDeleteCategory(context, category);
+                  Navigator.pop(context);
+                  _confirmDeleteCategory(context, category);
                 },
               ),
             ],
@@ -251,30 +311,21 @@ class _CategoriesScreenState extends ConsumerState<CategoriesScreen> {
   }
 
   void _confirmDeleteCategory(BuildContext context, CategoryModel category) {
-     showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: const Color(0xFF1C1C1E),
-        title: const Text('Delete Category?', style: TextStyle(color: Colors.white)),
-        content: Text('Are you sure you want to delete "${category.name}"?', style: const TextStyle(color: Colors.grey)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel', style: TextStyle(color: Colors.white)),
-          ),
-          TextButton(
-            onPressed: () {
-               category.delete();
-               Navigator.pop(context);
-            },
-            child: const Text('Delete', style: TextStyle(color: Colors.red)),
-          ),
-        ],
-      ),
-    );
+    showAppConfirmationDialog(
+      context,
+      title: 'Delete Category?',
+      message: 'Are you sure you want to delete "${category.name}"?',
+      confirmLabel: 'Delete',
+      destructive: true,
+    ).then((confirmed) {
+      if (confirmed == true) category.delete();
+    });
   }
 
-  void _showAddEditCategorySheet(BuildContext context, {CategoryModel? category}) {
+  void _showAddEditCategorySheet(
+    BuildContext context, {
+    CategoryModel? category,
+  }) {
     final controller = TextEditingController(text: category?.name);
     final isEditing = category != null;
 
@@ -282,7 +333,9 @@ class _CategoriesScreenState extends ConsumerState<CategoriesScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: const Color(0xFF1C1C1E),
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
       builder: (context) {
         return Padding(
           padding: EdgeInsets.only(
@@ -295,7 +348,15 @@ class _CategoriesScreenState extends ConsumerState<CategoriesScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(isEditing ? 'Rename Category' : 'New Category', style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold), textAlign: TextAlign.center),
+              Text(
+                isEditing ? 'Rename Category' : 'New Category',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                ),
+                textAlign: TextAlign.center,
+              ),
               const SizedBox(height: 20),
               TextField(
                 controller: controller,
@@ -306,7 +367,10 @@ class _CategoriesScreenState extends ConsumerState<CategoriesScreen> {
                   hintStyle: TextStyle(color: Colors.grey[600]),
                   filled: true,
                   fillColor: const Color(0xFF2C2C2E),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide.none,
+                  ),
                 ),
               ),
               const SizedBox(height: 20),
@@ -315,15 +379,18 @@ class _CategoriesScreenState extends ConsumerState<CategoriesScreen> {
                   if (controller.text.isNotEmpty) {
                     final box = HiveService.categoriesBox;
                     if (isEditing) {
-                        final updated = CategoryModel(
-                            id: category.id, 
-                            name: controller.text, 
-                            order: category.order
-                        );
-                        box.put(category.key, updated);
+                      final updated = CategoryModel(
+                        id: category.id,
+                        name: controller.text,
+                        order: category.order,
+                      );
+                      box.put(category.key, updated);
                     } else {
-                        final newCategory = CategoryModel.create(name: controller.text, order: box.length);
-                        box.add(newCategory);
+                      final newCategory = CategoryModel.create(
+                        name: controller.text,
+                        order: box.length,
+                      );
+                      box.add(newCategory);
                     }
                     Navigator.pop(context);
                   }
@@ -331,9 +398,17 @@ class _CategoriesScreenState extends ConsumerState<CategoriesScreen> {
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFF6C63FF),
                   padding: const EdgeInsets.symmetric(vertical: 16),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
                 ),
-                child: Text(isEditing ? 'Save Changes' : 'Create Category', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                child: Text(
+                  isEditing ? 'Save Changes' : 'Create Category',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
               ),
             ],
           ),
@@ -342,10 +417,14 @@ class _CategoriesScreenState extends ConsumerState<CategoriesScreen> {
     );
   }
 
-  void _showMoveToCategorySheet(BuildContext context, Subscription subscription) {
+  void _showMoveToCategorySheet(
+    BuildContext context,
+    Subscription subscription,
+  ) {
     // Get all categories
     final box = HiveService.categoriesBox;
-    final categories = box.values.toList()..sort((a, b) => a.order.compareTo(b.order));
+    final categories = box.values.toList()
+      ..sort((a, b) => a.order.compareTo(b.order));
 
     showModalBottomSheet(
       context: context,
@@ -373,24 +452,34 @@ class _CategoriesScreenState extends ConsumerState<CategoriesScreen> {
               if (categories.isEmpty)
                 const Padding(
                   padding: EdgeInsets.all(20),
-                  child: Text('No categories available. Create one first!', style: TextStyle(color: Colors.grey)),
+                  child: Text(
+                    'No categories available. Create one first!',
+                    style: TextStyle(color: Colors.grey),
+                  ),
                 )
               else
                 Flexible(
                   child: SingleChildScrollView(
                     child: Column(
                       children: categories.map((category) {
-                        final isSelected = subscription.category == category.name;
+                        final isSelected =
+                            subscription.category == category.name;
                         return ListTile(
                           leading: Icon(
-                            isSelected ? Icons.check_circle : Icons.circle_outlined,
+                            isSelected
+                                ? Icons.check_circle
+                                : Icons.circle_outlined,
                             color: isSelected ? Colors.purple : Colors.grey,
                           ),
                           title: Text(
                             category.name,
                             style: TextStyle(
-                              color: isSelected ? Colors.white : Colors.grey[400],
-                              fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                              color: isSelected
+                                  ? Colors.white
+                                  : Colors.grey[400],
+                              fontWeight: isSelected
+                                  ? FontWeight.bold
+                                  : FontWeight.normal,
                             ),
                           ),
                           onTap: () async {

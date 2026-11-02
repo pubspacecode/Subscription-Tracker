@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {appleEntitlement,googleEntitlement,bundleId} from './entitlements.mjs';
+import {appleEntitlement,appleLifetimeEntitlement,googleEntitlement,bundleId,lifetimeProductId} from './entitlements.mjs';
 const now=Date.parse('2026-10-18T00:00:00Z');
 const productId='com.mb.pm.subscriptiontracker.premium.monthly';
 const future=now+86400000;
@@ -17,3 +17,15 @@ test('Apple refunds revoke access before expiry',()=>assert.equal(appleEntitleme
 test('Apple grace period extends entitlement only until grace expiry',()=>assert.equal(appleEntitlement({bundleId,productId,expiresDate:now-1},{gracePeriodExpiresDate:future},4,productId,now).active,true));
 for(const status of [2,3,5])test(`Apple status ${status} grants no access`,()=>assert.equal(appleEntitlement({bundleId,productId,expiresDate:future},null,status,productId,now).active,false));
 test('Apple app identity mismatch is rejected',()=>assert.throws(()=>appleEntitlement({bundleId:'wrong',productId,expiresDate:future},null,1,productId,now)));
+test('Apple lifetime non-consumable grants permanent access when not revoked',()=>{
+ const result=appleLifetimeEntitlement({bundleId,productId:lifetimeProductId,transactionId:'123'});
+ assert.deepEqual(result,{active:true,productId:lifetimeProductId});
+});
+test('Apple lifetime refunds/revocations remove access',()=>{
+ const result=appleLifetimeEntitlement({bundleId,productId:lifetimeProductId,revocationDate:now});
+ assert.equal(result.active,false);
+});
+test('Apple lifetime product or bundle mismatch is rejected',()=>{
+ assert.throws(()=>appleLifetimeEntitlement({bundleId,productId:'wrong'}));
+ assert.throws(()=>appleLifetimeEntitlement({bundleId:'wrong',productId:lifetimeProductId}));
+});

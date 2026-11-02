@@ -3,6 +3,13 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 abstract final class LegalContent {
+  static final privacyUrl = Uri.parse(
+    'https://subscription-tracker-web-pi.vercel.app/privacy.html',
+  );
+  static final termsUrl = Uri.parse(
+    'https://subscription-tracker-web-pi.vercel.app/terms.html',
+  );
+
   static const privacy = '''Privacy Policy
 Effective 18 October 2026
 
@@ -29,7 +36,7 @@ Subscription Tracker is a personal recordkeeping and reminder tool. Entries, imp
 
 Reminders depend on operating-system permission, battery settings, device time zone and a finite queue of upcoming notifications. Open the app regularly to refresh that queue. You remain responsible for reviewing merchant billing dates and managing your subscriptions.
 
-Premium provides additional active subscription entries beyond the free limit of five. Pricing and billing period are shown by your store before purchase. Subscriptions renew automatically unless cancelled through the store. Offers and trial eligibility, when available, are determined by the store. Cancelling normally leaves access until the paid period ends. Refunds are handled by Apple or Google.
+Premium provides additional active subscription entries beyond the free limit of three. Pricing and billing period are shown by your store before purchase. Subscriptions renew automatically unless cancelled through the store. Offers and trial eligibility, when available, are determined by the store. Cancelling normally leaves access until the paid period ends. Refunds are handled by Apple or Google.
 
 You control the records and documents you enter and share. Keep a backup before replacing data. Permission to use the app does not grant rights to third-party brands or services.
 
@@ -60,22 +67,11 @@ class LegalScreen extends StatelessWidget {
 class LegalLinks extends StatelessWidget {
   const LegalLinks({super.key});
   Future<void> _open(BuildContext context, bool privacy) async {
-    const endpoint = String.fromEnvironment('PURCHASE_VERIFICATION_URL');
-    final base = Uri.tryParse(endpoint);
-    if (base?.scheme == 'https' && base!.host.isNotEmpty) {
-      try {
-        final opened = await launchUrl(
-          base.replace(
-            path: privacy ? '/privacy.html' : '/terms.html',
-            query: '',
-            fragment: '',
-          ),
-          mode: LaunchMode.externalApplication,
-        );
-        if (opened) return;
-      } catch (_) {
-        /* The bundled policy remains available offline. */
-      }
+    final uri = privacy ? LegalContent.privacyUrl : LegalContent.termsUrl;
+    try {
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } catch (_) {
+      // Fall back to the bundled policy if the system browser cannot open it.
     }
     if (context.mounted) {
       Navigator.push(

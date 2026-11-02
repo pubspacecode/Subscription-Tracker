@@ -145,16 +145,31 @@ void main() {
       );
     },
   );
-  test('sixth entry and reactivation cannot bypass the free limit', () async {
+  test('fourth entry and reactivation cannot bypass the free limit', () async {
     final repo = SubscriptionRepository(HiveService.subscriptionBox);
-    for (var i = 0; i < 4; i++) {
+    for (var i = 0; i < 2; i++) {
       await repo.addSubscription(record('new$i'));
     }
-    await expectLater(repo.addSubscription(record('sixth')), throwsStateError);
+    await expectLater(repo.addSubscription(record('fourth')), throwsStateError);
     final inactive = record('inactive')..isActive = false;
     await repo.addSubscription(inactive);
     final active = Subscription.fromJson(inactive.toJson())..isActive = true;
     await expectLater(repo.updateSubscription(active), throwsStateError);
     expect(HiveService.subscriptionBox.get('inactive')!.isActive, false);
   });
+
+  test(
+    'custom subscription creation is Premium-only even when inactive',
+    () async {
+      final custom = record('custom')..isCustom = true;
+      custom.isActive = false;
+      await expectLater(
+        SubscriptionRepository(
+          HiveService.subscriptionBox,
+        ).addSubscription(custom),
+        throwsA(isA<StateError>()),
+      );
+      expect(HiveService.subscriptionBox.containsKey('custom'), isFalse);
+    },
+  );
 }

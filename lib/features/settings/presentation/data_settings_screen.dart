@@ -9,6 +9,9 @@ import 'package:go_router/go_router.dart';
 import '../../../../core/database/hive_service.dart';
 import '../../../../core/services/export_service.dart';
 import '../../../../core/notifications/notification_service.dart';
+import '../../../../core/presentation/widgets/ios_status_dialog.dart';
+import '../../../../core/presentation/premium_feature_gate.dart';
+import '../../paywall/data/premium_service.dart';
 
 class DataSettingsScreen extends ConsumerStatefulWidget {
   const DataSettingsScreen({super.key});
@@ -31,6 +34,7 @@ class _DataSettingsScreenState extends ConsumerState<DataSettingsScreen> {
     Future<void> Function() exportFn,
     String label,
   ) async {
+    if (!await PremiumAccess.require(context)) return;
     if (_isExporting) return;
 
     setState(() => _isExporting = true);
@@ -38,9 +42,11 @@ class _DataSettingsScreenState extends ConsumerState<DataSettingsScreen> {
       await exportFn();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(
+        await showAppFeedback(
           context,
-        ).showSnackBar(SnackBar(content: Text('Error exporting $label: $e')));
+          'Error exporting $label: $e',
+          title: 'Export failed',
+        );
       }
     } finally {
       if (mounted) setState(() => _isExporting = false);
@@ -85,6 +91,12 @@ class _DataSettingsScreenState extends ConsumerState<DataSettingsScreen> {
                         'Export as CSV',
                         style: TextStyle(color: Colors.white),
                       ),
+                      trailing: ListenableBuilder(
+                        listenable: PremiumService(),
+                        builder: (context, _) => PremiumAccess.isPremium
+                            ? const SizedBox.shrink()
+                            : premiumLockIcon(size: 15),
+                      ),
                       onTap: () => _handleExport(
                         () => ExportService().exportToCSV(
                           sharePositionOrigin: _origin(),
@@ -105,6 +117,12 @@ class _DataSettingsScreenState extends ConsumerState<DataSettingsScreen> {
                       title: const Text(
                         'Export as PDF',
                         style: TextStyle(color: Colors.white),
+                      ),
+                      trailing: ListenableBuilder(
+                        listenable: PremiumService(),
+                        builder: (context, _) => PremiumAccess.isPremium
+                            ? const SizedBox.shrink()
+                            : premiumLockIcon(size: 15),
                       ),
                       onTap: () => _handleExport(
                         () => ExportService().exportToPDF(
@@ -159,66 +177,44 @@ class _DataSettingsScreenState extends ConsumerState<DataSettingsScreen> {
   }
 
   void _showDeleteConfirmation(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: const Color(0xFF1C1C1E),
-        title: const Text(
-          'Delete Local Data?',
-          style: TextStyle(color: Colors.white),
-        ),
-        content: const Text(
+    showAppConfirmationDialog(
+      context,
+      title: 'Delete Local Data?',
+      message:
           'Delete local records and preferences? This cannot be undone. To remove cloud copies, delete Subscription Tracker Backup in iCloud Drive. Store purchase access is retained.',
-          style: TextStyle(color: Colors.grey),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel', style: TextStyle(color: Colors.white)),
-          ),
-          TextButton(
-            onPressed: () async {
-              await HiveService.subscriptionBox.clear();
-              await HiveService.listsBox.clear();
-              await HiveService.categoriesBox.clear();
-              await HiveService.paymentMethodsBox.clear();
-              await HiveService.spendHistoryBox.clear();
-              final billing = {
-                for (final key in [
-                  'verified_premium_entitlement',
-                  'premium_purchase_evidence',
-                ])
-                  if (HiveService.settingsBox.containsKey(key))
-                    key: HiveService.settingsBox.get(key),
-              };
-              await HiveService.settingsBox.clear();
-              await HiveService.settingsBox.putAll(billing);
-              await NotificationService().rescheduleAll([]);
-              final images = Directory(
-                '${(await getApplicationDocumentsDirectory()).path}/subscription_images',
-              );
-              if (await images.exists()) await images.delete(recursive: true);
-              final temporary = await getTemporaryDirectory();
-              await for (final entry in temporary.list()) {
-                await entry.delete(recursive: true);
-              }
-              ref.invalidate(currencyProvider);
-              ref.invalidate(notificationSettingsProvider);
-              ref.invalidate(exchangeRateProvider);
-
-              if (context.mounted) {
-                Navigator.pop(context);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Local records and preferences deleted'),
-                  ),
-                );
-              }
-            },
-            child: const Text('Delete', style: TextStyle(color: Colors.red)),
-          ),
-        ],
-      ),
-    );
+      confirmLabel: 'Delete',
+      destructive: true,
+    ).then((confirmed) async {
+      if (confirmed != true) return;
+      await HiveService.subscriptionBox.clear();
+      await HiveService.listsBox.clear();
+      await HiveService.categoriesBox.clear();
+      await HiveService.paymentMethodsBox.clear();
+      await HiveService.spendHistoryBox.clear();
+      final billing = {
+        for (final key in [
+          'verified_premium_entitlement',
+          'premium_purchase_evidence',
+        ])
+          if (HiveService.settingsBox.containsKey(key))
+            key: HiveService.settingsBox.get(key),
+      };
+      await HiveService.settingsBox.clear();
+      await HiveService.settingsBox.putAll(billing);
+      await NotificationService().rescheduleAll([]);
+      final documents = await getApplicationDocumentsDirectory();
+      final images = Directory('${documents.path}/subscription_images');
+      if (await images.exists()) await images.delete(recursive: true);
+      final temporary = await getTemporaryDirectory();
+      await for (final entry in temporary.list()) {
+        await entry.delete(recursive: true);
+      }
+      ref.invalidate(currencyProvider);
+      ref.invalidate(notificationSettingsProvider);
+      ref.invalidate(exchangeRateProvider);
+      if (context.mounted) {
+        await showAppFeedback(context, 'Local records and preferences deleted');
+      }
+    });
   }
 }

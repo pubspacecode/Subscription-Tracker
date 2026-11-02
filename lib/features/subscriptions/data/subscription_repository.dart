@@ -25,17 +25,21 @@ class SubscriptionRepository {
         !{'Day', 'Week', 'Month', 'Year'}.contains(incoming.recurrencePeriod)) {
       throw ArgumentError('Enter a valid name, amount and recurrence.');
     }
-    if (!incoming.isActive || incoming.isDeleted || PremiumService().isPremium) {
+    if (incoming.isDeleted || PremiumService().isPremium) {
       return;
     }
     final existing = _box.get(incoming.id);
+    if (incoming.isCustom && existing == null) {
+      throw StateError('Custom subscriptions are available with Premium.');
+    }
+    if (!incoming.isActive) return;
     if (existing != null && existing.isActive && !existing.isDeleted) return;
     final count = getAllSubscriptions()
         .where((s) => s.isActive && s.id != incoming.id)
         .length;
-    if (count >= 5) {
+    if (count >= PremiumService.freeActiveSubscriptionLimit) {
       throw StateError(
-        'The free plan supports five active subscriptions. Deactivate an entry or choose Premium.',
+        'The free plan supports ${PremiumService.freeActiveSubscriptionLimit} active subscriptions. Deactivate an entry or choose Premium.',
       );
     }
   }

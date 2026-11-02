@@ -42,6 +42,14 @@ Apple's current upload minimum is Xcode 26 with iOS/iPadOS 26 SDK or later; the 
 5. Choose your actual prices. There is no hardcoded price in the app.
 6. If you want an introductory trial, configure it here. The app no longer promises every user seven free days. The store confirms eligible offers and final terms in the purchase sheet.
 7. Finish each product's required metadata so it is ready to submit. For a first subscription submission, select the subscriptions with the app version as directed by App Store Connect.
+
+   For the hybrid offer, also create a separate **Non-Consumable** under **Monetization → In-App Purchases** (not in the subscription group):
+
+   | Product ID | Type | Store behavior |
+   | --- | --- | --- |
+   | `com.mb.pm.subscriptiontracker.premium.lifetime` | Non-Consumable | One-time charge; no renewal |
+
+   Add localization, price, review screenshot, and description, then submit it with the app version/IAP for review. This is currently iOS-only; Google Play continues to offer monthly and yearly subscriptions. The app will show the lifetime option when App Store Connect returns it, without blocking existing plans if it has not yet been approved.
 8. Create sandbox tester accounts under **Users and Access → Sandbox** (or the Sandbox Testers section shown by your account).
 
 Reference: [Apple subscription setup](https://developer.apple.com/help/app-store-connect/manage-subscriptions/offer-auto-renewable-subscriptions/).

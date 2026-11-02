@@ -13,12 +13,16 @@ import '../../../core/database/hive_service.dart';
 abstract final class PremiumProducts {
   static const monthly = 'com.mb.pm.subscriptiontracker.premium.monthly';
   static const yearly = 'com.mb.pm.subscriptiontracker.premium.yearly';
-  static const ids = <String>{monthly, yearly};
+  static const lifetime = 'com.mb.pm.subscriptiontracker.premium.lifetime';
+  static const ids = <String>{monthly, yearly, lifetime};
+  static const recurringIds = <String>{monthly, yearly};
 }
 
 enum PremiumStoreStatus { loading, ready, unavailable, error }
 
 class PremiumService extends ChangeNotifier {
+  static const freeActiveSubscriptionLimit = 3;
+
   PremiumService._();
   static final PremiumService instance = PremiumService._();
   factory PremiumService() => instance;
@@ -103,8 +107,11 @@ class PremiumService extends ChangeNotifier {
         _setError(response.error!.message);
         return;
       }
-      if (response.notFoundIDs.isNotEmpty ||
-          !PremiumProducts.ids.every(_products.containsKey)) {
+      // Lifetime is an iOS-only, optional catalog item for now. Its absence
+      // must not prevent the existing monthly/yearly plans from loading.
+      if (PremiumProducts.recurringIds.any(
+        (id) => !_products.containsKey(id),
+      )) {
         _setError(
           'Subscription products are not configured in this store yet.',
         );
@@ -155,7 +162,7 @@ class PremiumService extends ChangeNotifier {
       await reconcile();
       _message = isPremium
           ? 'Premium access restored.'
-          : 'No active verified subscription was found.';
+          : 'No active verified purchase was found.';
     } catch (_) {
       _setError('Could not restore purchases. Please try again.');
     } finally {
@@ -208,7 +215,7 @@ class PremiumService extends ChangeNotifier {
           _status = PremiumStoreStatus.ready;
           _message = isPremium
               ? 'Premium access verified.'
-              : 'This subscription is no longer active.';
+              : 'This purchase is no longer active.';
         } else if (purchase.status == PurchaseStatus.error) {
           _setError('The purchase could not be completed. Please try again.');
         }

@@ -1,4 +1,7 @@
+import 'dart:ui';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import '../../../../core/database/hive_service.dart';
 
 class Currency {
@@ -162,7 +165,28 @@ const List<Currency> supportedCurrencies = [
   Currency('ZMW', 'ZK', 'Zambia'),
 ];
 
-final currencyProvider = NotifierProvider<CurrencyNotifier, Currency>(CurrencyNotifier.new);
+/// Best-effort currency inferred from the device's regional locale settings.
+/// This is a display default only; users can choose another currency in-app.
+Currency deviceDefaultCurrency([Locale? locale]) {
+  const fallback = Currency('USD', '\$', 'United States');
+  try {
+    final localeName = (locale ?? PlatformDispatcher.instance.locale)
+        .toString();
+    final currencyCode = NumberFormat.simpleCurrency(
+      locale: localeName,
+    ).currencyName;
+    return supportedCurrencies.firstWhere(
+      (currency) => currency.code == currencyCode,
+      orElse: () => fallback,
+    );
+  } catch (_) {
+    return fallback;
+  }
+}
+
+final currencyProvider = NotifierProvider<CurrencyNotifier, Currency>(
+  CurrencyNotifier.new,
+);
 
 class CurrencyNotifier extends Notifier<Currency> {
   static const _storageKey = 'preferred_currency_code';
@@ -175,13 +199,14 @@ class CurrencyNotifier extends Notifier<Currency> {
   Currency _loadCurrency() {
     try {
       final box = HiveService.settingsBox;
-      final savedCode = box.get(_storageKey, defaultValue: 'USD');
+      final savedCode = box.get(_storageKey);
+      if (savedCode == null) return deviceDefaultCurrency();
       return supportedCurrencies.firstWhere(
         (c) => c.code == savedCode,
-        orElse: () => const Currency('USD', '\$', 'United States'),
+        orElse: deviceDefaultCurrency,
       );
     } catch (e) {
-      return const Currency('USD', '\$', 'United States');
+      return deviceDefaultCurrency();
     }
   }
 

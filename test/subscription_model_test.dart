@@ -24,6 +24,8 @@ void main() {
         iconCodePoint: 123,
         colorValue: 456,
         imagePath: '/tmp/netflix.png',
+        logoAssetPath: 'assets/catalog/brand-logos/orbit_netflix.png',
+        isCustom: true,
         isDeleted: true,
         recurrenceFrequency: 2,
         recurrencePeriod: 'Month',
@@ -58,6 +60,7 @@ void main() {
       expect(restored.recurrencePeriod, 'Year');
       expect(restored.renewalReminderDays, 1);
       expect(restored.priceHistory, isNull);
+      expect(restored.isCustom, isFalse);
     });
   });
 

@@ -13,13 +13,33 @@ class ServiceRepository {
   ServiceRepository(this._box);
 
   List<ServiceModel> getAllServices() {
-    return _box.values.toList();
+    final marketCode = HiveService.settingsBox.get('selected_market_code_v1');
+    final services = servicesForMarket(_box.values, marketCode as String?);
+    services.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    return services;
+  }
+
+  static List<ServiceModel> servicesForMarket(
+    Iterable<ServiceModel> services,
+    String? marketCode,
+  ) {
+    final worldwide = marketCode?.toUpperCase() == 'OTHER';
+    return services
+        .where(
+          (service) =>
+              worldwide ||
+              service.isGlobal ||
+              service.countryCode == marketCode,
+        )
+        .toList();
   }
 
   List<ServiceModel> searchServices(String query) {
     if (query.isEmpty) return getAllServices();
-    return _box.values.where((service) {
-      return service.name.toLowerCase().contains(query.toLowerCase());
+    final normalized = query.trim().toLowerCase();
+    return getAllServices().where((service) {
+      return service.name.toLowerCase().contains(normalized) ||
+          service.keywords.any((keyword) => keyword.toLowerCase().contains(normalized));
     }).toList();
   }
 }

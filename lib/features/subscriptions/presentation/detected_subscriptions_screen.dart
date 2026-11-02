@@ -10,8 +10,13 @@ import '../../../core/presentation/widgets/subscription_icon.dart';
 
 class DetectedSubscriptionsScreen extends ConsumerStatefulWidget {
   final List<DetectedSubscription> subscriptions;
+  final bool isDirectSubscriptionList;
 
-  const DetectedSubscriptionsScreen({super.key, required this.subscriptions});
+  const DetectedSubscriptionsScreen({
+    super.key,
+    required this.subscriptions,
+    this.isDirectSubscriptionList = false,
+  });
 
   @override
   ConsumerState<DetectedSubscriptionsScreen> createState() =>
@@ -79,13 +84,159 @@ class _DetectedSubscriptionsScreenState
     }
   }
 
+  Widget _buildMetadataItem(IconData icon, String label) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 14, color: const Color(0xFF98989D)),
+        const SizedBox(width: 5),
+        Text(
+          label,
+          style: const TextStyle(
+            color: Color(0xFF98989D),
+            fontSize: 13,
+            height: 1.2,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSubscriptionCard(DetectedSubscription sub, int index) {
+    final confidencePercent = (sub.confidence * 100).round();
+    final confidenceColor = sub.confidence >= 0.8
+        ? const Color(0xFF63E6A5)
+        : const Color(0xFFFFD60A);
+    final amount = NumberFormat('#,##0.00').format(sub.amount);
+
+    return Material(
+      color: const Color(0xFF1C1C1E),
+      borderRadius: BorderRadius.circular(18),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => _onSubscriptionTap(index),
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: SubscriptionIcon(
+                  name: sub.name,
+                  iconCodePoint: sub.iconCodePoint,
+                  colorValue: sub.colorValue,
+                  size: 44,
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            sub.name,
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 17,
+                              height: 1.25,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        const Padding(
+                          padding: EdgeInsets.only(top: 1),
+                          child: Icon(
+                            Icons.chevron_right,
+                            color: Color(0xFF8E8E93),
+                            size: 22,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FittedBox(
+                        alignment: Alignment.centerLeft,
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          '${_statementCurrency ?? 'Amount'} $amount',
+                          maxLines: 1,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 19,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.1,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 14,
+                      runSpacing: 8,
+                      children: [
+                        _buildMetadataItem(
+                          Icons.calendar_today_outlined,
+                          DateFormat('MMM d, yyyy').format(sub.lastPaymentDate),
+                        ),
+                        _buildMetadataItem(
+                          Icons.repeat_rounded,
+                          widget.isDirectSubscriptionList
+                              ? 'Imported list'
+                              : '${sub.frequencyCount} payments',
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: confidenceColor.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                          color: confidenceColor.withValues(alpha: 0.35),
+                        ),
+                      ),
+                      child: Text(
+                        '$confidencePercent% match confidence',
+                        style: TextStyle(
+                          color: confidenceColor,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFF000000),
       appBar: AppBar(
         title: Text(
-          'Detected ${_availableSubscriptions.length} possible services',
+          widget.isDirectSubscriptionList
+              ? 'Imported ${_availableSubscriptions.length} subscriptions'
+              : 'Detected ${_availableSubscriptions.length} possible services',
           style: const TextStyle(
             fontWeight: FontWeight.bold,
             color: Colors.white,
@@ -107,10 +258,15 @@ class _DetectedSubscriptionsScreenState
       body: Column(
         children: [
           if (_availableSubscriptions.isNotEmpty) ...[
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 24.0, horizontal: 16.0),
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                vertical: 24.0,
+                horizontal: 16.0,
+              ),
               child: Text(
-                '👇 Click on each item to review and add.',
+                widget.isDirectSubscriptionList
+                    ? '👇 Review each imported subscription before adding it.'
+                    : '👇 Click on each item to review and add.',
                 style: TextStyle(
                   color: Colors.white,
                   fontSize: 16,
@@ -145,92 +301,7 @@ class _DetectedSubscriptionsScreenState
                         const SizedBox(height: 12),
                     itemBuilder: (context, index) {
                       final sub = _availableSubscriptions[index];
-
-                      return GestureDetector(
-                        onTap: () => _onSubscriptionTap(index),
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF1C1C1E),
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 20,
-                              vertical: 16,
-                            ),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.center,
-                              children: [
-                                // Icon
-                                Padding(
-                                  padding: const EdgeInsets.only(right: 16.0),
-                                  child: SubscriptionIcon(
-                                    name: sub.name,
-                                    iconCodePoint: sub.iconCodePoint,
-                                    colorValue: sub.colorValue,
-                                    size: 40,
-                                  ),
-                                ),
-
-                                // Content
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        sub.name,
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 16,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 8),
-                                      Text(
-                                        'Last payment: ${DateFormat('MMM d, yyyy').format(sub.lastPaymentDate)}',
-                                        style: const TextStyle(
-                                          color: Colors.grey,
-                                          fontSize: 12,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        '${sub.frequencyCount} times paid',
-                                        style: const TextStyle(
-                                          color: Colors.grey,
-                                          fontSize: 12,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-
-                                // Trailing
-                                Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      '${_statementCurrency ?? 'Amount'} ${sub.amount.toStringAsFixed(2)}',
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    const Icon(
-                                      Icons.chevron_right,
-                                      color: Colors.grey,
-                                      size: 20,
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      );
+                      return _buildSubscriptionCard(sub, index);
                     },
                   ),
           ),
