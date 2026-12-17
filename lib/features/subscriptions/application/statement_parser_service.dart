@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' show PlatformDispatcher;
 import '../../../../core/constants/parsing_constants.dart';
 import 'package:excel/excel.dart';
 import 'package:file_picker/file_picker.dart';
@@ -10,29 +11,19 @@ import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart
 import 'package:path_provider/path_provider.dart';
 import 'package:pdfx/pdfx.dart' as pdfx;
 import 'package:syncfusion_flutter_pdf/pdf.dart';
-import 'package:intl/intl.dart';
 import '../data/service_model.dart';
 import '../data/subscription_model.dart';
 import '../data/service_repository.dart';
+import 'merchant_normalizer.dart';
+import 'recurrence_detector.dart';
+import 'statement_formats.dart';
+import 'statement_models.dart';
+
+export 'statement_models.dart';
 
 final statementParserServiceProvider = Provider<StatementParserService>((ref) {
   return StatementParserService(ref.read(serviceRepositoryProvider));
 });
-
-class Transaction {
-  final DateTime date;
-  final String description;
-  final double amount;
-
-  Transaction({
-    required this.date,
-    required this.description,
-    required this.amount,
-  });
-
-  @override
-  String toString() => '$date - $description - $amount';
-}
 
 /// An error that can safely be shown to someone importing a statement.
 class StatementImportException implements Exception {
@@ -43,30 +34,6 @@ class StatementImportException implements Exception {
   String toString() => message;
 }
 
-class DetectedSubscription {
-  final String name;
-  final double amount;
-  final BillingCycle billingCycle;
-  final DateTime nextDate;
-  final DateTime lastPaymentDate;
-  final int frequencyCount;
-  final double confidence; // 0.0 to 1.0
-  final int? iconCodePoint;
-  final int? colorValue;
-
-  DetectedSubscription({
-    required this.name,
-    required this.amount,
-    required this.billingCycle,
-    required this.nextDate,
-    required this.lastPaymentDate,
-    required this.frequencyCount,
-    required this.confidence,
-    this.iconCodePoint,
-    this.colorValue,
-  });
-}
-
 /// The outcome of an on-device import. Keeping the transaction count lets the
 /// UI distinguish a file that could not be read from one that was read but did
 /// not contain a recurring charge.
@@ -75,21 +42,28 @@ class StatementImportResult {
     required this.transactions,
     required this.subscriptions,
     required this.isDirectSubscriptionList,
+    this.currencyMarkers = const [],
   });
 
   final List<Transaction> transactions;
   final List<DetectedSubscription> subscriptions;
   final bool isDirectSubscriptionList;
+
+  /// Currency symbols/codes found beside amounts or in a currency column.
+  /// Resolve with [StatementCurrency.detect] against the user's currency.
+  final List<String?> currencyMarkers;
 }
 
 class _SpreadsheetImport {
   const _SpreadsheetImport({
     required this.transactions,
     required this.subscriptions,
+    this.currencyMarkers = const [],
   });
 
   final List<Transaction> transactions;
   final List<DetectedSubscription> subscriptions;
+  final List<String?> currencyMarkers;
 }
 
 class _PositionedText {
@@ -129,6 +103,13 @@ class StatementParserService {
 
   final ServiceRepository _serviceRepository;
 
+  /// Set while one PDF is read, so every page uses the same number format,
+  /// date order and statement year.
+  _FileContext? _fileContext;
+
+  /// Text of the last PDF read, kept only until its currency is detected.
+  String _lastPdfText = '';
+
   StatementParserService(this._serviceRepository);
 
   Future<StatementImportResult?> pickAndParseFile({
@@ -151,16 +132,25 @@ class StatementParserService {
 
         List<Transaction> transactions = [];
         List<DetectedSubscription> directSubscriptions = [];
+        var currencyMarkers = <String?>[];
         if (extension == 'pdf') {
           transactions = await parsePdfFile(file);
+          currencyMarkers = StatementCurrency.markersIn(_lastPdfText);
+          _lastPdfText = '';
         } else if (extension == 'csv') {
-          final rows = _readCsvRows(file.readAsStringSync());
+          final text = file.readAsStringSync();
+          final rows = _readCsvRows(text);
           directSubscriptions = parseSubscriptionListRows(rows);
           transactions = parseSpreadsheetRows(rows);
+          currencyMarkers = [
+            ...StatementCurrency.markersIn(text),
+            ...StatementCurrency.columnValues(rows),
+          ];
         } else if (extension == 'xlsx') {
           final import = _parseXlsxImport(await file.readAsBytes());
           transactions = import.transactions;
           directSubscriptions = import.subscriptions;
+          currencyMarkers = import.currencyMarkers;
         }
 
         if (transactions.isEmpty && extension == 'pdf') {
@@ -173,6 +163,7 @@ class StatementParserService {
             transactions: const [],
             subscriptions: directSubscriptions,
             isDirectSubscriptionList: true,
+            currencyMarkers: currencyMarkers,
           );
         }
         if (transactions.isEmpty) {
@@ -184,6 +175,7 @@ class StatementParserService {
           transactions: transactions,
           subscriptions: analyzeRecurrence(transactions),
           isDirectSubscriptionList: false,
+          currencyMarkers: currencyMarkers,
         );
       }
     } catch (_) {
@@ -202,6 +194,17 @@ class StatementParserService {
       final iosExtraction = await _extractIosStructuredTransactions(file);
       document = PdfDocument(inputBytes: file.readAsBytesSync());
       final PdfTextExtractor extractor = PdfTextExtractor(document);
+      _lastPdfText = [
+          for (var page = 0; page < document.pages.count; page++) ...[
+            extractor.extractText(
+              startPageIndex: page,
+              endPageIndex: page,
+              layoutText: true,
+            ),
+            iosExtraction.textByPage[page] ?? '',
+          ],
+        ].join('\n');
+      _fileContext = _contextFor(_lastPdfText);
       final transactions = <Transaction>[];
       final weakPages = <int>[];
 
@@ -251,8 +254,26 @@ class StatementParserService {
         'Unable to read this PDF. Use an unlocked text PDF or scan a photo instead.',
       );
     } finally {
+      _fileContext = null;
       document?.dispose();
     }
+  }
+
+  /// File-wide reading decisions from all of a PDF's text. The date order is
+  /// only fixed when enough rows were readable to decide it; scanned pages
+  /// otherwise decide it after OCR.
+  _FileContext _contextFor(String text) {
+    final style = NumberStyle.infer(text);
+    final rows = _rowsFromText(text, style);
+    final order = rows.length >= 2 ? _resolveDateOrder(rows) : null;
+    return _FileContext(
+      style: style,
+      order: order,
+      anchor: _latestDate(
+        [...StatementDates.findAll(text), ...rows.map((row) => row.date)],
+        order ?? _regionDateOrder(),
+      ),
+    );
   }
 
   Future<_IosDocumentExtraction> _extractIosStructuredTransactions(
@@ -291,7 +312,7 @@ class StatementParserService {
               .map((row) => row.map((cell) => cell?.toString() ?? '').toList())
               .toList();
           final datedRows = rows
-              .where((row) => row.any((cell) => _dateRegex.hasMatch(cell)))
+              .where((row) => row.any((cell) => StatementDates.containsDate(cell)))
               .length;
           dateRowsByPage.update(
             page,
@@ -331,7 +352,7 @@ class StatementParserService {
     );
     if (longestContentLength < 80 && transactions.isEmpty) return true;
     final textDateCount = contents.fold<int>(0, (highest, content) {
-      final count = _dateRegex.allMatches(content).length;
+      final count = StatementDates.findAll(content).length;
       return count > highest ? count : highest;
     });
     final expectedRows = textDateCount > structuredDateRows
@@ -485,106 +506,352 @@ class StatementParserService {
     }
   }
 
+  /// Reads statement text (PDF text layer, OCR or pasted text) into
+  /// transactions. Dates, number format and money direction are decided
+  /// across the whole text, not per line.
   List<Transaction> parseText(String text) {
-    final transactions = <Transaction>[];
-    final lines = text.split('\n').where((l) => l.trim().isNotEmpty).toList();
+    final context = _fileContext;
+    final style = context?.style ?? NumberStyle.infer(text);
+    final rows = _rowsFromText(text, style);
+    return _finalizeRows(
+      rows,
+      contextDates: context == null ? StatementDates.findAll(text) : const [],
+    );
+  }
 
-    final dateRegex = _dateRegex;
+  List<_RawRow> _rowsFromText(String text, NumberStyle style) {
+    final lines = text
+        .split('\n')
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty)
+        .toList();
+    final linesStartingWithDate = lines.where((line) {
+      final hits = StatementDates.findAll(line);
+      return hits.isNotEmpty && hits.first.start == 0;
+    }).length;
+    // Card statements often print "Jan 03" or "03/01" without a year. Only
+    // look for those when rows do not carry full dates, so amounts such as
+    // "12.10" are never mistaken for dates.
+    final allowYearless = linesStartingWithDate < 2;
 
-    for (int i = 0; i < lines.length; i++) {
-      final line = lines[i].trim();
-
-      // Most modern statements extract each transaction as one table row, for
-      // example: "22/09/2026 NETFLIX.COM 15.99". Handle that form first.
-      final dateMatch = dateRegex.firstMatch(line);
-      if (dateMatch != null) {
-        try {
-          DateTime? date = _parseDate(dateMatch.group(0)!);
-          if (date == null) continue;
-
-          final sameLine = _transactionFromTableRow(line, dateMatch, date);
-          if (sameLine != null) {
-            transactions.add(sameLine);
-            continue;
-          }
-
-          // Older PDFs often extract each table cell onto a separate line:
-          // date -> description -> amount. Retain this fallback.
-          String description = '';
-          double amount = 0.0;
-          bool foundAmount = false;
-          bool foundDesc = false;
-
-          for (int j = 1; j <= 4 && i + j < lines.length; j++) {
-            final nextLine = lines[i + j].trim();
-            if (dateRegex.hasMatch(nextLine)) break;
-
-            final parsedAmount = _parseAmount(nextLine);
-            if (parsedAmount != null && !foundAmount) {
-              amount = parsedAmount;
-              foundAmount = true;
-              continue;
-            }
-
-            if (!foundDesc && _looksLikeDescription(nextLine)) {
-              description = nextLine;
-              foundDesc = true;
-            }
-          }
-
-          if (foundAmount && foundDesc && amount > 0) {
-            transactions.add(
-              Transaction(date: date, description: description, amount: amount),
-            );
-            // Skip the lines we consumed?
-            // Simple approach: don't manually skip, just let loop continue.
-            // Risk: 'Date' line might be re-parsed as description for previous? No, we check dateRegex first.
-          }
-        } catch (_) {}
-      }
+    DateHit? dateAt(String line, List<DateHit> hits) {
+      if (hits.isNotEmpty) return hits.first;
+      return allowYearless ? StatementDates.yearlessAtStart(line) : null;
     }
 
+    final rows = <_RawRow>[];
+    for (var index = 0; index < lines.length; index++) {
+      final line = lines[index];
+      final hits = StatementDates.findAll(line);
+      final hit = dateAt(line, hits);
+      if (hit == null) continue;
+
+      final sameLine = _rowFromLine(line, hit, hits, style);
+      if (sameLine != null) {
+        rows.add(sameLine);
+        continue;
+      }
+
+      // Older PDFs extract each table cell onto its own line:
+      // date -> description -> amount. Only use this when the date stands
+      // alone on its line.
+      final rest = _maskDates(line, hits, hit).substring(hit.end).trim();
+      if (rest.contains(RegExp(r'\p{L}{3,}', unicode: true))) continue;
+      String? description;
+      AmountToken? amount;
+      for (var next = 1; next <= 4 && index + next < lines.length; next++) {
+        final candidate = lines[index + next];
+        if (StatementDates.findAll(candidate).isNotEmpty ||
+            (allowYearless &&
+                StatementDates.yearlessAtStart(candidate) != null)) {
+          break;
+        }
+        final tokens = AmountScanner.scan(candidate, style)
+            .where((token) => token.isStrong(style))
+            .toList();
+        final onlyAmount =
+            tokens.length == 1 &&
+            candidate
+                .replaceRange(tokens.single.start, tokens.single.end, '')
+                .trim()
+                .isEmpty;
+        if (amount == null && onlyAmount) {
+          amount = tokens.single;
+          continue;
+        }
+        if (description == null && _looksLikeDescription(candidate)) {
+          description = candidate;
+        }
+      }
+      if (description != null && amount != null && amount.value > 0) {
+        rows.add(
+          _RawRow(
+            date: hit,
+            description: description,
+            amount: amount.value,
+            negative: amount.isNegative,
+            credit: amount.creditMarker
+                ? true
+                : (amount.debitMarker ? false : null),
+          ),
+        );
+      }
+    }
+    return rows;
+  }
+
+  static String _maskDates(String line, List<DateHit> hits, DateHit primary) {
+    var masked = line;
+    for (final hit in {...hits, primary}) {
+      masked = masked.replaceRange(
+        hit.start,
+        hit.end,
+        ' ' * (hit.end - hit.start),
+      );
+    }
+    return masked;
+  }
+
+  /// One table row such as "22/09/2026 22/09/2026 NETFLIX.COM 15.99 1,200.01".
+  /// The amount is the first clear money value in the run of numbers at the
+  /// end of the row; a following value in that run is the running balance.
+  _RawRow? _rowFromLine(
+    String line,
+    DateHit hit,
+    List<DateHit> hits,
+    NumberStyle style,
+  ) {
+    final remainder = _maskDates(line, hits, hit).substring(hit.end);
+    final tokens = AmountScanner.scan(remainder, style);
+    if (tokens.isEmpty) return null;
+
+    final runs = <List<AmountToken>>[];
+    for (final token in tokens) {
+      final previous = runs.isEmpty ? null : runs.last.last;
+      final between = previous == null
+          ? null
+          : remainder.substring(previous.end, token.start);
+      if (between != null && RegExp(r'^[\s|:;]*$').hasMatch(between)) {
+        runs.last.add(token);
+      } else {
+        runs.add([token]);
+      }
+    }
+    final run = runs.lastWhere(
+      (candidate) => candidate.any((token) => token.isStrong(style)),
+      orElse: () => const [],
+    );
+    if (run.isEmpty) return null;
+    final amountIndex = run.indexWhere((token) => token.isStrong(style));
+    final amount = run[amountIndex];
+    if (amount.value <= 0) return null;
+    final later = run
+        .skip(amountIndex + 1)
+        .where((token) => token.isStrong(style))
+        .toList();
+    final balance = later.isEmpty
+        ? null
+        : later.last.value * (later.last.isNegative ? -1 : 1);
+
+    final description = remainder
+        .substring(0, amount.start)
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .replaceAll(RegExp(r'^[\s|:;,\-–]+|[\s|:;,\-–]+$'), '')
+        .trim();
+    if (!_looksLikeDescription(description)) return null;
+    return _RawRow(
+      date: hit,
+      description: description,
+      amount: amount.value,
+      negative: amount.isNegative,
+      credit: amount.creditMarker
+          ? true
+          : (amount.debitMarker ? false : null),
+      balance: balance,
+    );
+  }
+
+  /// Money coming in. Matched case-insensitively against descriptions.
+  static final RegExp _incomeWords = RegExp(
+    r'salary|payroll|\bwages?\b|gehalt|\blohn\b|salaire|sueldo|nómina|nomina|'
+    r'salário|stipendio|loon|lön|lønn|palkka|pensja|wynagrodzenie|maaş|gaji|'
+    r'給与|給料|급여|월급|工资|薪资|зарплат|заработн|refund|reversal|cashback|'
+    r'interest credit|dividend|remboursement|erstattung|rückerstattung|'
+    r'reembolso|rimborso|返金|환불|退款|возврат',
+    caseSensitive: false,
+  );
+
+  /// Turns raw rows into transactions once the whole file has been seen:
+  /// fixes the day/month order, fills in missing years and works out which
+  /// rows are money in and which are money out.
+  List<Transaction> _finalizeRows(
+    List<_RawRow> rows, {
+    List<DateHit> contextDates = const [],
+  }) {
+    if (rows.isEmpty) return const [];
+    final context = _fileContext;
+    final order = context?.order ?? _resolveDateOrder(rows);
+    final anchor =
+        context?.anchor ??
+        _latestDate([...contextDates, ...rows.map((row) => row.date)], order);
+    int yearFor(int month, int day) {
+      final reference = anchor ?? DateTime.now();
+      final candidate = DateTime(reference.year, month, day);
+      return candidate.difference(reference).inDays > 45
+          ? reference.year - 1
+          : reference.year;
+    }
+
+    // A running balance shows the direction exactly: it falls after a
+    // payment and rises after a deposit. Compare each row with the row
+    // before it in time, which is the next row when the statement lists the
+    // newest transactions first.
+    final firstDate = rows.first.date.resolve(order, yearFor: yearFor);
+    final lastDate = rows.last.date.resolve(order, yearFor: yearFor);
+    final newestFirst =
+        firstDate != null && lastDate != null && firstDate.isAfter(lastDate);
+    final directions = List<bool?>.generate(rows.length, (index) {
+      final row = rows[index];
+      if (row.credit != null || row.balance == null) return row.credit;
+      final earlier = newestFirst ? index + 1 : index - 1;
+      if (earlier < 0 || earlier >= rows.length) return null;
+      final previous = rows[earlier].balance;
+      if (previous == null) return null;
+      const tolerance = 0.011;
+      if ((row.balance! - (previous - row.amount)).abs() < tolerance) {
+        return false;
+      }
+      if ((row.balance! - (previous + row.amount)).abs() < tolerance) {
+        return true;
+      }
+      return null;
+    });
+
+    // With signed amounts, the more common sign is spending: bank exports
+    // show payments as negative, card statements show them as positive.
+    final undecided = [
+      for (var index = 0; index < rows.length; index++)
+        if (directions[index] == null) rows[index],
+    ];
+    final negatives = undecided.where((row) => row.negative).length;
+    final positives = undecided.length - negatives;
+    final mixedSigns = negatives > 0 && positives > 0;
+    final spendingIsNegative = negatives >= positives;
+
+    final transactions = <Transaction>[];
+    for (var index = 0; index < rows.length; index++) {
+      final row = rows[index];
+      final date = row.date.resolve(order, yearFor: yearFor);
+      if (date == null) continue;
+      var isCredit =
+          directions[index] ??
+          (mixedSigns && row.negative != spendingIsNegative);
+      if (directions[index] == null && _incomeWords.hasMatch(row.description)) {
+        isCredit = true;
+      }
+      transactions.add(
+        Transaction(
+          date: date,
+          description: row.description,
+          amount: row.amount,
+          isCredit: isCredit,
+        ),
+      );
+    }
     return transactions;
   }
 
-  static final RegExp _dateRegex = RegExp(
-    r'(\d{1,4}[/-]\d{1,2}[/-]\d{2,4})|(\d{1,2}\s+(?:de\s+)?[a-zA-Z\u00C0-\u00FF]{3,}\s+(?:de\s+)?\d{2,4})|([a-zA-Z\u00C0-\u00FF]{3,}\s+\d{1,2},?\s+\d{2,4})',
-    caseSensitive: false,
-  );
-  static final RegExp _amountTokenRegex = RegExp(
-    r'(?<![\d/])(?:\(?\s*[-+−]?\s*(?:INR|USD|EUR|GBP|₹|\$|€|£|¥)?\s*\d{1,3}(?:[,.\s]\d{3})*(?:[,.]\d{2})\s*\)?)(?:\s*(?:CR|DR))?(?![\d/])',
-    caseSensitive: false,
-  );
-
-  Transaction? _transactionFromTableRow(
-    String line,
-    RegExpMatch dateMatch,
-    DateTime date,
-  ) {
-    final remainder = line.substring(dateMatch.end);
-    final amounts = _amountTokenRegex.allMatches(remainder).toList();
-    if (amounts.isEmpty) return null;
-    final amount = _parseAmount(amounts.first.group(0)!);
-    if (amount == null || amount <= 0) return null;
-
-    var description = remainder.substring(0, amounts.first.start);
-    description = description
-        .replaceAll(
-          RegExp(
-            r'\b(?:debit|credit|card|transaction|amount)\b',
-            caseSensitive: false,
-          ),
-          '',
-        )
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
-    if (!_looksLikeDescription(description)) return null;
-    return Transaction(date: date, description: description, amount: amount);
+  static DateTime? _latestDate(Iterable<DateHit> hits, DateOrder order) {
+    DateTime? latest;
+    for (final hit in hits) {
+      if (hit.year == null) continue;
+      final date = hit.resolve(order);
+      if (date != null && (latest == null || date.isAfter(latest))) {
+        latest = date;
+      }
+    }
+    return latest;
   }
+
+  /// Decides whether 01/02/2026 means 1 February or 2 January for this file.
+  /// Any date with a part above 12 settles it. Otherwise the reading that
+  /// keeps rows in date order wins, then the one that finds more repeating
+  /// payments, then the device region.
+  DateOrder _resolveDateOrder(List<_RawRow> rows) {
+    var dayVotes = 0;
+    var monthVotes = 0;
+    for (final row in rows) {
+      final first = row.date.first;
+      final second = row.date.second;
+      if (first == null || second == null) continue;
+      if (first > 12 && second <= 12) dayVotes++;
+      if (second > 12 && first <= 12) monthVotes++;
+    }
+    if (dayVotes != monthVotes) {
+      return dayVotes > monthVotes ? DateOrder.dayFirst : DateOrder.monthFirst;
+    }
+    final fallback = _regionDateOrder();
+    if (!rows.any((row) => row.date.isAmbiguousNumeric)) return fallback;
+
+    List<Transaction> readAs(DateOrder order) => [
+      for (final row in rows)
+        if (row.date.resolve(order, yearFor: (_, _) => DateTime.now().year)
+            case final date?)
+          Transaction(
+            date: date,
+            description: row.description,
+            amount: row.amount,
+          ),
+    ];
+    double ordered(List<Transaction> list) {
+      if (list.length < 3) return 1;
+      var rising = 0;
+      var falling = 0;
+      for (var index = 1; index < list.length; index++) {
+        final change = list[index].date.compareTo(list[index - 1].date);
+        if (change >= 0) rising++;
+        if (change <= 0) falling++;
+      }
+      final pairs = list.length - 1;
+      return (rising > falling ? rising : falling) / pairs;
+    }
+
+    final dayFirst = readAs(DateOrder.dayFirst);
+    final monthFirst = readAs(DateOrder.monthFirst);
+    final orderedDay = ordered(dayFirst);
+    final orderedMonth = ordered(monthFirst);
+    if ((orderedDay - orderedMonth).abs() >= 0.15) {
+      return orderedDay > orderedMonth
+          ? DateOrder.dayFirst
+          : DateOrder.monthFirst;
+    }
+    final services = _serviceRepository.getAllServices();
+    int series(List<Transaction> list) => RecurrenceDetector(services)
+        .detect(list)
+        .where((subscription) => !subscription.isPossible)
+        .length;
+    final seriesDay = series(dayFirst);
+    final seriesMonth = series(monthFirst);
+    if (seriesDay != seriesMonth) {
+      return seriesDay > seriesMonth ? DateOrder.dayFirst : DateOrder.monthFirst;
+    }
+    return fallback;
+  }
+
+  static DateOrder _regionDateOrder() {
+    const monthFirstRegions = {
+      'US', 'PH', 'CA', 'FM', 'MH', 'PW', 'BZ', 'GU', 'PR', 'AS', 'VI', 'UM',
+    };
+    final region = PlatformDispatcher.instance.locale.countryCode;
+    return monthFirstRegions.contains(region)
+        ? DateOrder.monthFirst
+        : DateOrder.dayFirst;
+  }
+
 
   double? _parseAmount(String value) {
     final original = value.trim();
-    if (original.isEmpty || _dateRegex.hasMatch(original)) return null;
+    if (original.isEmpty || StatementDates.containsDate(original)) return null;
 
     final hadCurrencyMarker = RegExp(
       r'INR|USD|EUR|GBP|₹|\$|€|£|¥',
@@ -662,8 +929,8 @@ class StatementParserService {
   bool _looksLikeDescription(String value) {
     final compact = value.replaceAll(RegExp(r'\s+'), ' ').trim();
     return compact.length >= 2 &&
-        compact.contains(RegExp(r'[a-zA-Z\u00C0-\u00FF]')) &&
-        !_dateRegex.hasMatch(compact);
+        compact.contains(RegExp(r'\p{L}', unicode: true)) &&
+        !StatementDates.containsDate(compact);
   }
 
   List<List<String>> _readCsvRows(String input) {
@@ -730,16 +997,25 @@ class StatementParserService {
       final workbook = Excel.decodeBytes(bytes);
       final transactions = <Transaction>[];
       final subscriptions = <DetectedSubscription>[];
+      final currencyMarkers = <String?>[];
       for (final sheet in workbook.tables.values) {
         final rows = sheet.rows
             .map((row) => row.map(_spreadsheetCellText).toList())
             .toList();
         transactions.addAll(parseSpreadsheetRows(rows));
         subscriptions.addAll(parseSubscriptionListRows(rows));
+        currencyMarkers
+          ..addAll(
+            StatementCurrency.markersIn(
+              rows.map((row) => row.join('  ')).join('\n'),
+            ),
+          )
+          ..addAll(StatementCurrency.columnValues(rows));
       }
       return _SpreadsheetImport(
         transactions: _deduplicateTransactions(transactions),
         subscriptions: _deduplicateSubscriptions(subscriptions),
+        currencyMarkers: currencyMarkers,
       );
     } catch (_) {
       throw const StatementImportException(
@@ -890,87 +1166,82 @@ class StatementParserService {
   }
 
   /// Converts rows from either CSV or Excel into transactions. Header names
-  /// are detected rather than assuming an amount column position, so exports
-  /// from Excel and Google Sheets can use Date/Description/Amount ordering.
+  /// are recognised in many languages, so the column order does not matter.
+  /// Separate debit/credit columns, a signed amount column or a Dr/Cr column
+  /// all give the direction of each payment.
   List<Transaction> parseSpreadsheetRows(Iterable<List<String>> rows) {
     final fields = rows.toList();
-    var dateColumn = -1;
-    var amountColumns = <int>[];
-    var descriptionColumn = -1;
+    _SheetColumns? columns;
     var headerRow = -1;
-
-    for (
-      var rowIndex = 0;
-      rowIndex < fields.length && rowIndex < 25;
-      rowIndex++
-    ) {
-      final row = fields[rowIndex];
-      for (var column = 0; column < row.length; column++) {
-        final cell = row[column].trim().toLowerCase();
-        final isDateHeader = ParsingConstants.dateKeywords.any(
-          (keyword) => cell.contains(keyword),
-        );
-        if (isDateHeader) {
-          dateColumn = column;
-        }
-        if (_isAmountHeader(cell)) {
-          amountColumns.add(column);
-        }
-        // "Transaction Date" contains the generic word "transaction", but
-        // is a date column, not a description column.
-        if (!isDateHeader &&
-            ParsingConstants.descriptionKeywords.any(
-              (keyword) => cell.contains(keyword),
-            )) {
-          descriptionColumn = column;
-        }
-      }
-      if (dateColumn >= 0 && amountColumns.isNotEmpty) {
+    for (var rowIndex = 0; rowIndex < fields.length && rowIndex < 25; rowIndex++) {
+      final candidate = _SheetColumns.fromHeader(fields[rowIndex]);
+      if (candidate != null) {
+        columns = candidate;
         headerRow = rowIndex;
         break;
       }
     }
 
-    final transactions = <Transaction>[];
+    final sample = StringBuffer();
+    for (final row in fields.skip(headerRow + 1).take(300)) {
+      final cells = columns == null
+          ? row
+          : [
+              for (final index in columns.amountColumns)
+                if (index < row.length) row[index],
+            ];
+      sample.writeln(cells.join('  '));
+    }
+    final style = _fileContext?.style ?? NumberStyle.infer(sample.toString());
+
+    final raw = <_RawRow>[];
     for (var rowIndex = headerRow + 1; rowIndex < fields.length; rowIndex++) {
       final row = fields[rowIndex];
       if (row.every((cell) => cell.trim().isEmpty)) continue;
-      final transaction = _transactionFromSpreadsheetRow(
-        row,
-        dateColumn: dateColumn,
-        amountColumns: amountColumns,
-        descriptionColumn: descriptionColumn,
-      );
-      if (transaction != null) transactions.add(transaction);
+      final parsed = columns == null
+          ? _rowWithoutHeader(row, style)
+          : columns.read(row, style, _looksLikeDescription);
+      if (parsed != null) raw.add(parsed);
     }
-    return transactions;
+    return _finalizeRows(raw);
   }
 
-  Transaction? _transactionFromSpreadsheetRow(
-    List<String> row, {
-    required int dateColumn,
-    required List<int> amountColumns,
-    required int descriptionColumn,
-  }) {
-    final dateIndex = dateColumn >= 0
-        ? dateColumn
-        : row.indexWhere((cell) => _parseDate(cell.trim()) != null);
-    if (dateIndex < 0 || dateIndex >= row.length) return null;
-    final date = _parseDate(row[dateIndex].trim());
+  /// A row from a sheet with no recognisable header: the first date cell,
+  /// the first descriptive cell and the first clear money value.
+  _RawRow? _rowWithoutHeader(List<String> row, NumberStyle style) {
+    DateHit? date;
+    var dateIndex = -1;
+    for (var index = 0; index < row.length; index++) {
+      date = StatementDates.parseCell(row[index]);
+      if (date != null) {
+        dateIndex = index;
+        break;
+      }
+    }
     if (date == null) return null;
-
-    final amount = _amountFromRow(row, amountColumns);
-    if (amount == null || amount <= 0) return null;
-
-    final descriptionIndex = descriptionColumn >= 0
-        ? descriptionColumn
-        : row.indexWhere(
-            (cell) => _looksLikeDescription(cell) && cell != row[dateIndex],
-          );
-    if (descriptionIndex < 0 || descriptionIndex >= row.length) return null;
-    final description = row[descriptionIndex].trim();
-    if (!_looksLikeDescription(description)) return null;
-    return Transaction(date: date, description: description, amount: amount);
+    AmountToken? amount;
+    for (var index = 0; index < row.length && amount == null; index++) {
+      if (index == dateIndex) continue;
+      for (final token in AmountScanner.scan(row[index], style)) {
+        if (token.isStrong(style) && token.value > 0) {
+          amount = token;
+          break;
+        }
+      }
+    }
+    if (amount == null) return null;
+    final description = row.indexed
+        .where((cell) => cell.$1 != dateIndex)
+        .map((cell) => cell.$2.trim())
+        .firstWhere(_looksLikeDescription, orElse: () => '');
+    if (description.isEmpty) return null;
+    return _RawRow(
+      date: date,
+      description: description,
+      amount: amount.value,
+      negative: amount.isNegative,
+      credit: amount.creditMarker ? true : (amount.debitMarker ? false : null),
+    );
   }
 
   bool _isAmountHeader(String header) =>
@@ -978,23 +1249,6 @@ class StatementParserService {
         (keyword) => header.contains(keyword),
       ) ||
       RegExp(r'\b(?:debit|withdrawal|charge|paid|outflow)\b').hasMatch(header);
-
-  double? _amountFromRow(List<String> row, List<int> amountColumns) {
-    final candidates = amountColumns
-        .where((index) => index >= 0 && index < row.length)
-        .map((index) => _parseAmount(row[index]))
-        .whereType<double>()
-        .where((amount) => amount > 0)
-        .toList();
-    if (candidates.isNotEmpty) return candidates.first;
-    // When a table explicitly identifies its amount/debit columns, do not
-    // fall through to unrelated numeric cells such as references or balances.
-    if (amountColumns.isNotEmpty) return null;
-    return row
-        .map(_parseAmount)
-        .whereType<double>()
-        .firstWhere((amount) => amount > 0, orElse: () => 0);
-  }
 
   List<Transaction> _deduplicateTransactions(
     Iterable<Transaction> transactions,
@@ -1039,242 +1293,284 @@ class StatementParserService {
     return merged;
   }
 
-  DateTime? _parseDate(String dateStr) {
-    DateTime normalizeYear(DateTime date) {
-      if (date.year >= 100) return date;
-      final fullYear = date.year >= 70 ? 1900 + date.year : 2000 + date.year;
-      return DateTime(
-        fullYear,
-        date.month,
-        date.day,
-        date.hour,
-        date.minute,
-        date.second,
-        date.millisecond,
-        date.microsecond,
-      );
-    }
-
-    final isoDate = RegExp(
-      r'^(\d{4})-(\d{2})-(\d{2})(?:T|$)',
-    ).firstMatch(dateStr.trim());
-    if (isoDate != null) {
-      return DateTime(
-        int.parse(isoDate.group(1)!),
-        int.parse(isoDate.group(2)!),
-        int.parse(isoDate.group(3)!),
-      );
-    }
-    // Try multiple formats
-    // Added Spanish locale 'es' to support 'Ene', 'Dic' etc.
-    final patterns = [
-      'dd/MM/yyyy',
-      'dd/MM/yy',
-      'dd-MM-yyyy',
-      'dd-MM-yy',
-      'MM/dd/yyyy',
-      'MM/dd/yy',
-      'yyyy-MM-dd',
-      'd MMM yyyy',
-      'd MMM yy',
-      'd MMMM yyyy', // Full month name
-      'd MMMM yy',
-      'dd MMM yyyy',
-      'dd MMM yy',
-      'MMM d, yyyy',
-      'MMM d, yy',
-      'MMM d yyyy',
-      'MMM d yy',
-      'MMMM d, yyyy',
-      'MMMM d, yy',
-    ];
-
-    // Try multiple formats with supported locales
-    for (var locale in ParsingConstants.supportedLocales) {
-      for (var pattern in patterns) {
-        try {
-          final format = DateFormat(pattern, locale);
-          final d = format.parseStrict(dateStr.trim());
-          return normalizeYear(d);
-        } catch (e) {
-          // continue
-        }
-      }
-    }
-
-    return null;
-  }
+  DateTime? _parseDate(String dateStr) =>
+      StatementDates.parseCell(dateStr)?.resolve(DateOrder.dayFirst);
 
   List<DetectedSubscription> analyzeRecurrence(List<Transaction> transactions) {
     if (transactions.isEmpty) return [];
-
-    final allServices = _serviceRepository.getAllServices();
-
-    // 1. Group by a merchant key. Bank descriptors often include reference
-    // numbers, country codes and payment-provider wording, so exact strings
-    // are not reliable identifiers.
-    final Map<String, List<Transaction>> groups = {};
-    final Map<String, String> displayNames = {};
-
-    for (var tx in transactions) {
-      final service = _matchingService(tx.description, allServices);
-      final key = service?.name.toLowerCase() ?? _merchantKey(tx.description);
-      if (key.isEmpty) continue;
-      groups.putIfAbsent(key, () => []).add(tx);
-      displayNames.putIfAbsent(
-        key,
-        () => service?.name ?? _displayMerchant(tx.description),
-      );
-    }
-
-    final List<DetectedSubscription> candidates = [];
-
-    // 2. Analyze intervals
-    groups.forEach((key, txs) {
-      if (txs.length < 2) return;
-
-      txs.sort((a, b) => a.date.compareTo(b.date));
-
-      final List<int> intervals = [];
-      for (int i = 0; i < txs.length - 1; i++) {
-        intervals.add(txs[i + 1].date.difference(txs[i].date).inDays);
-      }
-
-      // Calculate average interval and reject inconsistent intervals. A single
-      // average can otherwise classify unrelated payments as monthly.
-      if (intervals.isEmpty) return;
-      double avg = intervals.reduce((a, b) => a + b) / intervals.length;
-      final maxDeviation = intervals
-          .map((interval) => (interval - avg).abs())
-          .reduce((a, b) => a > b ? a : b);
-
-      BillingCycle? cycle;
-      if (avg >= 25 && avg <= 35) {
-        cycle = BillingCycle.monthly;
-      } else if (avg >= 360 && avg <= 370) {
-        cycle = BillingCycle.yearly;
-      } else if (avg >= 6 && avg <= 8) {
-        cycle = BillingCycle.weekly;
-      }
-
-      if (cycle != null && maxDeviation <= _allowedIntervalDeviation(cycle)) {
-        // Lookup service details for icon
-        int? matchedIcon;
-        int? matchedColor;
-
-        final service = _matchingService(displayNames[key]!, allServices);
-        matchedIcon = service?.iconCodePoint;
-        matchedColor = service?.colorValue;
-
-        final amounts = txs.map((tx) => tx.amount).toList();
-        final meanAmount = amounts.reduce((a, b) => a + b) / amounts.length;
-        final amountDeviation = amounts
-            .map((amount) => (amount - meanAmount).abs() / meanAmount)
-            .reduce((a, b) => a > b ? a : b);
-        final confidence =
-            (0.65 +
-                    (txs.length >= 3 ? 0.12 : 0) +
-                    (service != null ? 0.1 : 0) +
-                    (amountDeviation <= 0.15 ? 0.08 : 0) -
-                    (maxDeviation > 1 ? 0.08 : 0))
-                .clamp(0.5, 0.98)
-                .toDouble();
-
-        // It's a recurrence!
-        candidates.add(
-          DetectedSubscription(
-            name: displayNames[key]!,
-            amount: txs.last.amount,
-            billingCycle: cycle,
-            nextDate: _calculateNextDate(txs.last.date, cycle),
-            lastPaymentDate: txs.last.date,
-            frequencyCount: txs.length,
-            confidence: confidence,
-            iconCodePoint: matchedIcon,
-            colorValue: matchedColor,
-          ),
-        );
-      }
-    });
-
-    return candidates;
+    return RecurrenceDetector(
+      _serviceRepository.getAllServices(),
+    ).detect(transactions);
   }
-
-  double _allowedIntervalDeviation(BillingCycle cycle) => switch (cycle) {
-    BillingCycle.weekly => 1.5,
-    BillingCycle.monthly => 5,
-    BillingCycle.yearly => 14,
-  };
 
   ServiceModel? _matchingService(
     String description, [
     List<ServiceModel>? services,
-  ]) {
-    final availableServices = services ?? _serviceRepository.getAllServices();
-    final source = _merchantKey(description);
-    if (source.isEmpty) return null;
-    for (final service in availableServices) {
-      final serviceKey = _merchantKey(service.name);
-      if (source == serviceKey ||
-          source.contains(serviceKey) ||
-          serviceKey.contains(source)) {
-        return service;
+  ]) => MerchantNormalizer(
+    services ?? _serviceRepository.getAllServices(),
+  ).identify(description).service;
+
+  String _merchantKey(String description) =>
+      MerchantNormalizer.cleanTokens(description).join(' ');
+}
+
+/// A statement row before the file-wide decisions (date order, missing
+/// years, money direction) have been made.
+class _RawRow {
+  _RawRow({
+    required this.date,
+    required this.description,
+    required this.amount,
+    this.negative = false,
+    this.credit,
+    this.balance,
+  });
+
+  final DateHit date;
+  final String description;
+  final double amount;
+
+  /// The amount was printed with a minus sign or in parentheses.
+  final bool negative;
+
+  /// Known direction: true for money in, false for money out.
+  final bool? credit;
+
+  /// Running balance printed after the amount, when there is one.
+  final double? balance;
+}
+
+/// Decisions shared by every page of one PDF.
+class _FileContext {
+  const _FileContext({required this.style, this.order, this.anchor});
+
+  final NumberStyle style;
+  final DateOrder? order;
+  final DateTime? anchor;
+}
+
+enum _ColumnKind { date, valueDate, description, outflow, inflow, signed, directionFlag, balance }
+
+/// Which spreadsheet column holds what, recognised from header names in many
+/// languages.
+class _SheetColumns {
+  _SheetColumns._(this.kinds, this.descriptionColumn);
+
+  final Map<int, _ColumnKind> kinds;
+  final int descriptionColumn;
+
+  static const _dateWords = [
+    'date', 'fecha', 'datum', 'data', 'tarih', 'tanggal', 'dátum', 'dato',
+    'pvm', 'ημερομηνία', 'дата', '日期', '日付', '날짜', 'التاريخ', '取引日',
+    '利用日', 'ご利用日', '거래일', '이용일', '交易日', '記帳日', 'buchungstag',
+    'valuta', 'wertstellung',
+  ];
+  static const _valueDateWords = ['value', 'valuta', 'wertstellung', 'valeur'];
+  static const _descriptionHigh = [
+    'description', 'narration', 'narrative', 'particulars', 'details',
+    'merchant', 'payee', 'memo', 'remark', 'purpose', 'verwendungszweck',
+    'buchungstext', 'empfänger', 'auftraggeber', 'libellé', 'libelle',
+    'concepto', 'descripción', 'descripcion', 'descrizione', 'causale',
+    'descrição', 'histórico', 'omschrijving', 'beschrijving', 'beskrivning',
+    'beskrivelse', 'tekst', 'text', 'opis', 'açıklama', 'keterangan',
+    'uraian', 'описание', 'назначение', '摘要', '内容', '取引内容', 'ご利用先',
+    '利用店名', '加盟店', '商户', '交易对方', '交易描述', '내역', '거래내용',
+    '가맹점', 'الوصف', 'البيان',
+  ];
+  static const _descriptionLow = [
+    'name', 'counterparty', 'beneficiary', 'transaction', 'comercio',
+    'nombre', 'reference',
+  ];
+  static const _outflowWords = [
+    'debit', 'withdrawal', 'paid out', 'money out', 'outflow', 'spent',
+    'expense', 'cargo', 'débito', 'débit', 'soll', 'belastung', 'auszahlung',
+    'ausgang', 'addebito', 'uscite', 'uitgaven', 'utbetalning', 'uttag',
+    'wypływ', 'obciążenie', 'borç', 'расход', 'списание', '支出', '出金',
+    '引出', 'お引出し', '출금', '지출', 'سحب', 'مدين',
+  ];
+  static const _outflowExact = ['out', 'af', 'ut', 'dr', 'debits'];
+  static const _inflowWords = [
+    'credit', 'deposit', 'paid in', 'money in', 'inflow', 'income', 'abono',
+    'crédito', 'crédit', 'haben', 'gutschrift', 'eingang', 'accredito',
+    'entrate', 'insättning', 'wpływ', 'uznanie', 'alacak', 'приход',
+    'зачисление', '收入', '入金', 'お預入れ', '입금', 'إيداع', 'دائن',
+  ];
+  static const _inflowExact = ['in', 'bij', 'cr', 'credits'];
+  static const _signedWords = [
+    'amount', 'amt', 'betrag', 'umsatz', 'montant', 'importe', 'monto',
+    'importo', 'valor', 'bedrag', 'belopp', 'beløb', 'beløp', 'summa',
+    'kwota', 'tutar', 'jumlah', 'сумма', '金额', '金額', '금액', 'المبلغ',
+    'value', 'total', 'sum',
+  ];
+  static const _balanceWords = [
+    'balance', 'saldo', 'solde', 'kontostand', '残高', '余额', '잔액',
+    'остаток', 'الرصيد', 'balans',
+  ];
+  static final RegExp _identifierHeader = RegExp(
+    r'\b(?:id|ref|no|number|nr|code|status|account|iban|bic|currency|cheque|check|category|rate)\b|original|foreign|\bfx\b',
+  );
+
+  static bool _hasAny(String header, List<String> words) =>
+      words.any(header.contains);
+
+  static _SheetColumns? fromHeader(List<String> row) {
+    final kinds = <int, _ColumnKind>{};
+    var description = -1;
+    var descriptionRank = 0;
+    for (var index = 0; index < row.length; index++) {
+      final header = row[index].trim().toLowerCase();
+      if (header.isEmpty || header.length > 40) continue;
+      final isDebitCredit =
+          (RegExp(r'debit|\bdr\b').hasMatch(header) &&
+              RegExp(r'credit|\bcr\b').hasMatch(header)) ||
+          header == 'type' ||
+          header == 'transaction type' ||
+          header == 'd/c' ||
+          header == 'c/d';
+      if (_hasAny(header, _balanceWords)) {
+        kinds[index] = _ColumnKind.balance;
+      } else if (_hasAny(header, _dateWords) && !_hasAny(header, ['update'])) {
+        kinds[index] = _hasAny(header, _valueDateWords)
+            ? _ColumnKind.valueDate
+            : _ColumnKind.date;
+      } else if (isDebitCredit) {
+        kinds[index] = _ColumnKind.directionFlag;
+      } else if (!_identifierHeader.hasMatch(header) &&
+          (_hasAny(header, _outflowWords) || _outflowExact.contains(header))) {
+        kinds[index] = _ColumnKind.outflow;
+      } else if (!_identifierHeader.hasMatch(header) &&
+          (_hasAny(header, _inflowWords) || _inflowExact.contains(header))) {
+        kinds[index] = _ColumnKind.inflow;
+      } else if (!_identifierHeader.hasMatch(header) &&
+          _hasAny(header, _signedWords)) {
+        kinds[index] = _ColumnKind.signed;
+      } else if (!_identifierHeader.hasMatch(header) ||
+          _hasAny(header, _descriptionHigh)) {
+        final rank = _hasAny(header, _descriptionHigh)
+            ? 2
+            : (_hasAny(header, _descriptionLow) ? 1 : 0);
+        if (rank > descriptionRank) {
+          description = index;
+          descriptionRank = rank;
+        }
       }
     }
-    return null;
+    final hasDate = kinds.values.any(
+      (kind) => kind == _ColumnKind.date || kind == _ColumnKind.valueDate,
+    );
+    final hasAmount = kinds.values.any(
+      (kind) =>
+          kind == _ColumnKind.outflow ||
+          kind == _ColumnKind.inflow ||
+          kind == _ColumnKind.signed,
+    );
+    if (!hasDate || !hasAmount) return null;
+    if (description >= 0) kinds[description] = _ColumnKind.description;
+    return _SheetColumns._(kinds, description);
   }
 
-  String _merchantKey(String description) {
-    const ignoredWords = {
-      'com',
-      'www',
-      'payment',
-      'payments',
-      'purchase',
-      'card',
-      'debit',
-      'credit',
-      'transaction',
-      'international',
-      'online',
-      'bill',
-      'billing',
-      'intl',
-      'india',
-      'inc',
-      'ltd',
-      'llc',
-      'pvt',
-      'the',
-      'via',
-      'upi',
-    };
-    final words = description
-        .toLowerCase()
-        .replaceAll(RegExp(r'\d+'), ' ')
-        .replaceAll(RegExp(r'[^a-z\s]'), ' ')
-        .split(RegExp(r'\s+'))
-        .where((word) => word.length > 1 && !ignoredWords.contains(word))
-        .take(3);
-    return words.join(' ');
-  }
+  List<int> _columns(_ColumnKind kind) => [
+    for (final entry in kinds.entries)
+      if (entry.value == kind) entry.key,
+  ];
 
-  String _displayMerchant(String description) {
-    final key = _merchantKey(description);
-    if (key.isEmpty) return description.trim();
-    return key
-        .split(' ')
-        .map((word) => '${word[0].toUpperCase()}${word.substring(1)}')
-        .join(' ');
-  }
+  List<int> get amountColumns => [
+    ..._columns(_ColumnKind.outflow),
+    ..._columns(_ColumnKind.inflow),
+    ..._columns(_ColumnKind.signed),
+  ];
 
-  DateTime _calculateNextDate(DateTime lastDate, BillingCycle cycle) {
-    if (cycle == BillingCycle.monthly) {
-      return DateTime(lastDate.year, lastDate.month + 1, lastDate.day);
-    } else if (cycle == BillingCycle.yearly) {
-      return DateTime(lastDate.year + 1, lastDate.month, lastDate.day);
-    } else {
-      return lastDate.add(const Duration(days: 7));
+  _RawRow? read(
+    List<String> row,
+    NumberStyle style,
+    bool Function(String) looksLikeDescription,
+  ) {
+    String cell(int index) => index < row.length ? row[index].trim() : '';
+
+    DateHit? date;
+    for (final index in [
+      ..._columns(_ColumnKind.date),
+      ..._columns(_ColumnKind.valueDate),
+    ]) {
+      date = StatementDates.parseCell(cell(index));
+      if (date != null) break;
     }
+    if (date == null) return null;
+
+    AmountToken? first(int index) {
+      for (final token in AmountScanner.scan(cell(index), style)) {
+        if (token.value > 0 && token.digitCount <= 12) return token;
+      }
+      return null;
+    }
+
+    AmountToken? amount;
+    bool? credit;
+    for (final index in _columns(_ColumnKind.outflow)) {
+      amount = first(index);
+      if (amount != null) {
+        credit = false;
+        break;
+      }
+    }
+    if (amount == null) {
+      for (final index in _columns(_ColumnKind.inflow)) {
+        amount = first(index);
+        if (amount != null) {
+          credit = true;
+          break;
+        }
+      }
+    }
+    if (amount == null) {
+      for (final index in _columns(_ColumnKind.signed)) {
+        amount = first(index);
+        if (amount != null) break;
+      }
+      if (amount != null) {
+        if (amount.creditMarker) credit = true;
+        if (amount.debitMarker) credit = false;
+      }
+    }
+    if (amount == null) return null;
+
+    for (final index in _columns(_ColumnKind.directionFlag)) {
+      final flag = cell(index).toLowerCase();
+      if (RegExp(r'^(?:cr|c|credit|haben|h|deposit|return|refund|payment)$')
+          .hasMatch(flag)) {
+        credit = true;
+      } else if (RegExp(r'^(?:dr|d|debit|soll|s|withdrawal|sale|purchase)$')
+          .hasMatch(flag)) {
+        credit = false;
+      }
+    }
+
+    var description = descriptionColumn >= 0 ? cell(descriptionColumn) : '';
+    if (!looksLikeDescription(description)) {
+      description = '';
+      for (var index = 0; index < row.length; index++) {
+        if (kinds.containsKey(index)) continue;
+        if (looksLikeDescription(cell(index))) {
+          description = cell(index);
+          break;
+        }
+      }
+    }
+    if (description.isEmpty) return null;
+
+    final balanceColumns = _columns(_ColumnKind.balance);
+    final balanceToken = balanceColumns.isEmpty
+        ? null
+        : AmountScanner.scan(cell(balanceColumns.first), style).firstOrNull;
+    return _RawRow(
+      date: date,
+      description: description,
+      amount: amount.value,
+      negative: amount.isNegative,
+      credit: credit,
+      balance: balanceToken == null
+          ? null
+          : balanceToken.value * (balanceToken.isNegative ? -1 : 1),
+    );
   }
 }

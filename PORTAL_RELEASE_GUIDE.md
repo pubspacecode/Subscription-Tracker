@@ -146,6 +146,8 @@ The service verifies on demand; it does not implement webhook receivers. **Do no
    python3 scripts/verify_release.py --ios-app build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app
    ```
 
+   **Developer mode must be off.** Developer mode unlocks every Premium feature without a purchase and shows a red "DEV" ribbon. `scripts/build_release.sh` always builds with `DEV_MODE=false` and refuses to run if `DEV_MODE` is set. Never upload a build made with `--dart-define=DEV_MODE=true` or a debug build; if a build shows the DEV ribbon, it is not a store build.
+
    Run these sequentially. Use the normal release scripts after tests: do not add `--no-pub`, because Flutter must regenerate the release plugin registry. The artifact verifier expects both platform outputs; keep its report with the final artifacts.
 
 3. Android output is `build/app/outputs/bundle/release/app-release.aab`. iOS signed archive/export output is under `build/ios/archive/` and `build/ios/ipa/`. The iOS command needs your real distribution signing/provisioning.

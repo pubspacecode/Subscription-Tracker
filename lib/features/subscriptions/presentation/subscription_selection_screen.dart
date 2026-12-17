@@ -1,15 +1,13 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_mlkit_document_scanner/google_mlkit_document_scanner.dart';
 
 import '../../../core/constants/theme.dart';
 import '../../../core/database/hive_service.dart';
 import '../../../core/markets/supported_market.dart';
 import '../data/service_repository.dart';
 import '../application/statement_parser_service.dart';
+import 'photo_capture.dart';
 import '../../../../core/presentation/widgets/bounceable.dart';
 import '../../../../core/presentation/widgets/ios_status_dialog.dart';
 import '../../../../core/presentation/premium_feature_gate.dart';
@@ -269,13 +267,14 @@ class _SubscriptionSelectionScreenState
       if (import.subscriptions.isNotEmpty) {
         context.push('/detected_subscriptions', extra: import);
       } else {
-        final message = import.transactions.isEmpty
-            ? 'No transaction rows could be identified.'
-            : '${import.transactions.length} transactions were read, but none matched a recurring schedule. Review the statement dates and merchant names.';
         await showIosMessageDialog(
           context,
-          title: 'No subscriptions found',
-          message: message,
+          title: import.transactions.isEmpty
+              ? 'Couldn\u2019t read this file'
+              : 'No subscriptions found',
+          message: import.transactions.isEmpty
+              ? 'No transactions could be read from this file. Use a bank or card statement with dates, descriptions and amounts (PDF, CSV or Excel). Password-protected and some scanned PDFs can\u2019t be read yet.'
+              : 'Read ${import.transactions.length} transactions, but none repeat on a regular schedule or come from a known subscription service. A statement covering two or more months works best.',
         );
       }
     } catch (e) {
@@ -293,91 +292,20 @@ class _SubscriptionSelectionScreenState
 
   Future<void> _scanDocument() async {
     try {
-      if (Platform.isIOS) {
-        // Fallback for iOS since google_mlkit_document_scanner is Android-only
-        final ImagePicker picker = ImagePicker();
-        final XFile? image = await showModalBottomSheet<XFile?>(
-          context: context,
-          backgroundColor: const Color(0xFF1C1C1E),
-          shape: const RoundedRectangleBorder(
-            borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-          ),
-          builder: (BuildContext context) {
-            return SafeArea(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  ListTile(
-                    leading: const Icon(Icons.camera_alt, color: Colors.white),
-                    title: const Text(
-                      'Take a photo',
-                      style: TextStyle(color: Colors.white),
-                    ),
-                    onTap: () async {
-                      final file = await picker.pickImage(
-                        source: ImageSource.camera,
-                      );
-                      if (context.mounted) Navigator.pop(context, file);
-                    },
-                  ),
-                  ListTile(
-                    leading: const Icon(
-                      Icons.photo_library,
-                      color: Colors.white,
-                    ),
-                    title: const Text(
-                      'Choose from gallery',
-                      style: TextStyle(color: Colors.white),
-                    ),
-                    onTap: () async {
-                      final file = await picker.pickImage(
-                        source: ImageSource.gallery,
-                      );
-                      if (context.mounted) Navigator.pop(context, file);
-                    },
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-
-        if (image == null) return;
-
-        if (mounted) {
-          context.push(
-            '/add_subscription?t=${DateTime.now().millisecondsSinceEpoch}',
-            extra: {'imagePath': image.path, 'shouldParse': true},
-          );
-        }
-        return;
-      }
-
-      // Android specific scanner
-      final options = DocumentScannerOptions(
-        mode: ScannerMode.filter,
-        pageLimit: 1,
+      final paths = await PhotoCapture.pick(context);
+      if (paths.isEmpty || !mounted) return;
+      context.push(
+        '/add_subscription?t=${DateTime.now().millisecondsSinceEpoch}',
+        extra: {'imagePaths': paths, 'shouldParse': true},
       );
-
-      final scanner = DocumentScanner(options: options);
-      final result = await scanner.scanDocument();
-      await scanner.close();
-
-      if (result.images == null || result.images!.isEmpty) return;
-
-      if (mounted) {
-        context.push(
-          '/add_subscription?t=${DateTime.now().millisecondsSinceEpoch}',
-          extra: {'imagePath': result.images!.first, 'shouldParse': true},
-        );
-      }
     } catch (e) {
       debugPrint('Error scanning: $e');
       if (mounted) {
         await showIosMessageDialog(
           context,
           title: 'Unable to scan document',
-          message: '$e',
+          message:
+              'The camera or photo library could not be opened. Check access in device Settings.',
         );
       }
     }

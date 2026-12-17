@@ -1,13 +1,11 @@
-import 'dart:io';
-import 'package:image_picker/image_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_mlkit_document_scanner/google_mlkit_document_scanner.dart';
 
 import '../../../../core/presentation/widgets/bounceable.dart';
 import '../../../../core/presentation/widgets/ios_status_dialog.dart';
 import '../application/statement_parser_service.dart';
+import 'photo_capture.dart';
 import 'guide_detail_screen.dart';
 import '../../../../core/presentation/premium_feature_gate.dart';
 
@@ -21,58 +19,20 @@ class GuideScreen extends ConsumerStatefulWidget {
 class _GuideScreenState extends ConsumerState<GuideScreen> {
   Future<void> _scanDocument() async {
     try {
-      if (Platform.isIOS) {
-        final source = await showModalBottomSheet<ImageSource>(
-          context: context,
-          builder: (sheet) => SafeArea(
-            child: Wrap(
-              children: [
-                ListTile(
-                  title: const Text('Take a photo'),
-                  onTap: () => Navigator.pop(sheet, ImageSource.camera),
-                ),
-                ListTile(
-                  title: const Text('Choose from gallery'),
-                  onTap: () => Navigator.pop(sheet, ImageSource.gallery),
-                ),
-              ],
-            ),
-          ),
-        );
-        if (source == null) return;
-        final image = await ImagePicker().pickImage(source: source);
-        if (image != null && mounted) {
-          context.push(
-            '/add_subscription',
-            extra: {'imagePath': image.path, 'shouldParse': true},
-          );
-        }
-        return;
-      }
-      final options = DocumentScannerOptions(
-        mode: ScannerMode.filter,
-        pageLimit: 1,
+      final paths = await PhotoCapture.pick(context);
+      if (paths.isEmpty || !mounted) return;
+      context.push(
+        '/add_subscription?t=${DateTime.now().millisecondsSinceEpoch}',
+        extra: {'imagePaths': paths, 'shouldParse': true},
       );
-
-      final scanner = DocumentScanner(options: options);
-      final result = await scanner.scanDocument();
-      await scanner.close();
-
-      if (result.images == null || result.images!.isEmpty) return;
-
-      if (mounted) {
-        context.push(
-          '/add_subscription?t=${DateTime.now().millisecondsSinceEpoch}',
-          extra: {'imagePath': result.images!.first, 'shouldParse': true},
-        );
-      }
     } catch (e) {
       debugPrint('Error scanning: $e');
       if (mounted) {
         await showIosMessageDialog(
           context,
           title: 'Unable to scan document',
-          message: '$e',
+          message:
+              'The camera or photo library could not be opened. Check access in device Settings.',
         );
       }
     }
@@ -106,10 +66,12 @@ class _GuideScreenState extends ConsumerState<GuideScreen> {
         } else {
           await showIosMessageDialog(
             context,
-            title: 'No subscriptions found',
+            title: import.transactions.isEmpty
+                ? 'Couldn\u2019t read this file'
+                : 'No subscriptions found',
             message: import.transactions.isEmpty
-                ? 'No transaction rows could be identified.'
-                : '${import.transactions.length} transactions were read, but no recurring schedule was found.',
+                ? 'No transactions could be read from this file. Use a bank or card statement with dates, descriptions and amounts (PDF, CSV or Excel). Password-protected and some scanned PDFs can\u2019t be read yet.'
+                : 'Read ${import.transactions.length} transactions, but none repeat on a regular schedule or come from a known subscription service. A statement covering two or more months works best.',
           );
         }
       }

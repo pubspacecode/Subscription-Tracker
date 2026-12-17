@@ -1,3 +1,4 @@
+import 'core/config/dev_mode.dart';
 import 'core/presentation/currency_guard.dart';
 import 'features/onboarding/presentation/launch_flow.dart';
 import 'dart:async';
@@ -187,6 +188,9 @@ final _router = GoRouter(
         final initialNextRenewalDate = extra?['nextRenewalDate'] as DateTime?;
         final subscription = extra?['subscription'] as Subscription?;
         final shouldParse = extra?['shouldParse'] as bool? ?? false;
+        final scanImagePaths =
+            (extra?['imagePaths'] as List?)?.cast<String>() ??
+            [if (shouldParse && initialImagePath != null) initialImagePath];
         final isCustomSubscription =
             extra?['isCustomSubscription'] as bool? ??
             (subscription?.isCustom ??
@@ -206,6 +210,7 @@ final _router = GoRouter(
           initialImagePath: initialImagePath,
           initialLogoAssetPath: initialLogoAssetPath,
           shouldParse: shouldParse,
+          scanImagePaths: scanImagePaths,
           isCustomSubscription: isCustomSubscription,
         );
 
@@ -263,6 +268,7 @@ final _router = GoRouter(
             child: DetectedSubscriptionsScreen(
               subscriptions: import.subscriptions,
               isDirectSubscriptionList: import.isDirectSubscriptionList,
+              currencyMarkers: import.currencyMarkers,
             ),
           ),
         );
@@ -372,7 +378,7 @@ class _AppState extends State<SubscriptionTrackerApp>
         _launchReady = true;
         _notificationTapped();
       },
-      child: CurrencyGuard(router: _router, child: child!),
+      child: DevMode.wrap(CurrencyGuard(router: _router, child: child!)),
     ),
     debugShowCheckedModeBanner: false,
   );

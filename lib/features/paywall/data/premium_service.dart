@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:in_app_purchase/in_app_purchase.dart';
 
+import '../../../core/config/dev_mode.dart';
 import '../../../core/database/hive_service.dart';
 
 /// Store product identifiers. Create products with these exact identifiers in
@@ -54,7 +55,9 @@ class PremiumService extends ChangeNotifier {
     }
   }
 
+  /// True with a verified purchase, or always in developer mode.
   bool get isPremium =>
+      DevMode.enabled ||
       purchasesConfigured &&
       EntitlementCache.active(
         _readMap(_entitlementKey),

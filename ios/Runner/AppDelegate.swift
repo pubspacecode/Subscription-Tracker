@@ -2,10 +2,13 @@ import Flutter
 import PDFKit
 import UIKit
 import Vision
+import VisionKit
 import flutter_local_notifications
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  let documentScanner = DocumentScanner()
+
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
@@ -22,7 +25,15 @@ import flutter_local_notifications
       name: "com.mb.pm.subscriptiontracker/document_intelligence",
       binaryMessenger: engineBridge.applicationRegistrar.messenger()
     )
-    channel.setMethodCallHandler { call, result in
+    channel.setMethodCallHandler { [weak self] call, result in
+      if call.method == "recognizeImageText" {
+        PhotoTextRecognizer.handle(call: call, result: result)
+        return
+      }
+      if call.method == "scanDocument" {
+        self?.documentScanner.present(result: result)
+        return
+      }
       guard call.method == "extractDocumentTables" else {
         result(FlutterMethodNotImplemented)
         return
@@ -160,5 +171,171 @@ private enum DocumentIntelligenceError: LocalizedError {
     case .tooManyPages:
       return "The statement has more than 100 pages."
     }
+  }
+}
+
+/// Reads text from a photo with Apple's Vision framework: every language the
+/// device supports, with each line's position and slope so statement rows can
+/// be rebuilt. On iOS 26 it also returns detected tables.
+private enum PhotoTextRecognizer {
+  static func handle(call: FlutterMethodCall, result: @escaping FlutterResult) {
+    guard
+      let arguments = call.arguments as? [String: Any],
+      let path = arguments["path"] as? String
+    else {
+      result(FlutterError(code: "invalid_arguments", message: "An image path is required.", details: nil))
+      return
+    }
+    DispatchQueue.global(qos: .userInitiated).async {
+      do {
+        let response = try recognize(path: path)
+        DispatchQueue.main.async { result(response) }
+      } catch {
+        DispatchQueue.main.async {
+          result(FlutterError(code: "recognition_failed", message: error.localizedDescription, details: nil))
+        }
+      }
+    }
+  }
+
+  private static func recognize(path: String) throws -> [String: Any] {
+    guard let image = UIImage(contentsOfFile: path), let upright = uprightImage(image) else {
+      throw NSError(domain: "PhotoText", code: 1, userInfo: [NSLocalizedDescriptionKey: "The image could not be opened."])
+    }
+    let width = CGFloat(upright.width)
+    let height = CGFloat(upright.height)
+    let request = VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    request.usesLanguageCorrection = false
+    if #available(iOS 16.0, *) {
+      request.automaticallyDetectsLanguage = true
+    }
+    let handler = VNImageRequestHandler(cgImage: upright, options: [:])
+    try handler.perform([request])
+
+    var lines: [[String: Any]] = []
+    for observation in request.results ?? [] {
+      guard let candidate = observation.topCandidates(1).first else { continue }
+      let box = observation.boundingBox
+      let topLeft = CGPoint(x: observation.topLeft.x * width, y: (1 - observation.topLeft.y) * height)
+      let topRight = CGPoint(x: observation.topRight.x * width, y: (1 - observation.topRight.y) * height)
+      lines.append([
+        "text": candidate.string,
+        "left": box.minX * width,
+        "top": (1 - box.maxY) * height,
+        "width": box.width * width,
+        "height": box.height * height,
+        "angle": atan2(topRight.y - topLeft.y, topRight.x - topLeft.x),
+      ])
+    }
+
+    var tables: [[[String]]] = []
+    if #available(iOS 26.0, *) {
+      tables = (try? tablesIn(upright)) ?? []
+    }
+    return ["lines": lines, "tables": tables]
+  }
+
+  @available(iOS 26.0, *)
+  private static func tablesIn(_ image: CGImage) throws -> [[[String]]] {
+    let semaphore = DispatchSemaphore(value: 0)
+    var found: [[[String]]] = []
+    var failure: Error?
+    Task {
+      do {
+        var request = RecognizeDocumentsRequest()
+        request.textRecognitionOptions.automaticallyDetectLanguage = true
+        request.textRecognitionOptions.useLanguageCorrection = false
+        let observations = try await request.perform(on: image)
+        for observation in observations {
+          for table in observation.document.tables {
+            found.append(table.rows.map { row in
+              row.map { $0.content.text.transcript.trimmingCharacters(in: .whitespacesAndNewlines) }
+            })
+          }
+        }
+      } catch {
+        failure = error
+      }
+      semaphore.signal()
+    }
+    semaphore.wait()
+    if let failure { throw failure }
+    return found
+  }
+
+  /// Applies the photo's EXIF orientation so text reads left to right.
+  private static func uprightImage(_ image: UIImage) -> CGImage? {
+    if image.imageOrientation == .up { return image.cgImage }
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    let renderer = UIGraphicsImageRenderer(size: image.size, format: format)
+    return renderer.image { _ in image.draw(in: CGRect(origin: .zero, size: image.size)) }.cgImage
+  }
+}
+
+/// The system document camera: finds page edges, straightens and cleans each
+/// page, and can capture several pages. Returns JPEG paths, or an empty list
+/// when cancelled.
+final class DocumentScanner: NSObject, VNDocumentCameraViewControllerDelegate {
+  private var pending: FlutterResult?
+
+  func present(result: @escaping FlutterResult) {
+    guard VNDocumentCameraViewController.isSupported else {
+      result(FlutterError(code: "unsupported", message: "This device cannot scan documents.", details: nil))
+      return
+    }
+    guard pending == nil, let root = Self.topController() else {
+      result(FlutterError(code: "busy", message: "A scan is already open.", details: nil))
+      return
+    }
+    pending = result
+    let camera = VNDocumentCameraViewController()
+    camera.delegate = self
+    root.present(camera, animated: true)
+  }
+
+  func documentCameraViewController(
+    _ controller: VNDocumentCameraViewController,
+    didFinishWith scan: VNDocumentCameraScan
+  ) {
+    var paths: [String] = []
+    let folder = FileManager.default.temporaryDirectory
+    let stamp = Int(Date().timeIntervalSince1970 * 1000)
+    for index in 0..<min(scan.pageCount, 20) {
+      let url = folder.appendingPathComponent("scan_\(stamp)_\(index).jpg")
+      if let data = scan.imageOfPage(at: index).jpegData(compressionQuality: 0.9),
+        (try? data.write(to: url)) != nil
+      {
+        paths.append(url.path)
+      }
+    }
+    finish(controller, with: paths)
+  }
+
+  func documentCameraViewControllerDidCancel(_ controller: VNDocumentCameraViewController) {
+    finish(controller, with: [])
+  }
+
+  func documentCameraViewController(
+    _ controller: VNDocumentCameraViewController,
+    didFailWithError error: Error
+  ) {
+    controller.dismiss(animated: true)
+    pending?(FlutterError(code: "scan_failed", message: error.localizedDescription, details: nil))
+    pending = nil
+  }
+
+  private func finish(_ controller: VNDocumentCameraViewController, with paths: [String]) {
+    controller.dismiss(animated: true)
+    pending?(paths)
+    pending = nil
+  }
+
+  private static func topController() -> UIViewController? {
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    var controller = scenes.flatMap(\.windows).first(where: \.isKeyWindow)?.rootViewController
+    while let presented = controller?.presentedViewController { controller = presented }
+    return controller
   }
 }

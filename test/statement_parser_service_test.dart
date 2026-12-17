@@ -5,6 +5,7 @@ import 'dart:ui';
 import 'package:excel/excel.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
+import 'package:subscription_tracker/core/database/hive_service.dart';
 import 'package:subscription_tracker/features/subscriptions/application/statement_parser_service.dart';
 import 'package:subscription_tracker/features/subscriptions/data/service_model.dart';
 import 'package:subscription_tracker/features/subscriptions/data/service_repository.dart';
@@ -23,6 +24,8 @@ void main() {
     Hive.init(tempDirectory.path);
     Hive.registerAdapter(ServiceModelAdapter());
     services = await Hive.openBox<ServiceModel>('services');
+    // ServiceRepository filters the catalog by the market saved in settings.
+    await Hive.openBox(HiveService.settingsBoxName);
     parser = StatementParserService(ServiceRepository(services));
   });
 

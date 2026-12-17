@@ -3,6 +3,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$PWD/.release-tools/bin:$PATH"
 platform="${1:-android}"
+# Store builds must never include developer mode (it unlocks Premium free).
+if [[ -n "${DEV_MODE:-}" ]]; then
+  echo 'DEV_MODE is set in the environment. Unset it: store builds always disable developer mode.' >&2
+  exit 1
+fi
 endpoint="${PURCHASE_VERIFICATION_URL:-}"
 if [[ "$endpoint" != https://* || "$endpoint" == *example* ]]; then
   echo 'Set PURCHASE_VERIFICATION_URL to the live HTTPS /verify endpoint before a submission build.' >&2
@@ -10,9 +15,9 @@ if [[ "$endpoint" != https://* || "$endpoint" == *example* ]]; then
 fi
 if [[ "$platform" == android ]]; then
   test -f android/key.properties || { echo 'Provision upload signing with scripts/create_upload_key.py or restore your registered key.' >&2; exit 1; }
-  flutter build appbundle --release --dart-define="PURCHASE_VERIFICATION_URL=$endpoint"
+  flutter build appbundle --release --dart-define=DEV_MODE=false --dart-define="PURCHASE_VERIFICATION_URL=$endpoint"
 elif [[ "$platform" == ios ]]; then
-  flutter build ipa --release --dart-define="PURCHASE_VERIFICATION_URL=$endpoint"
+  flutter build ipa --release --dart-define=DEV_MODE=false --dart-define="PURCHASE_VERIFICATION_URL=$endpoint"
 else
   echo 'Usage: scripts/build_release.sh android|ios' >&2; exit 1
 fi

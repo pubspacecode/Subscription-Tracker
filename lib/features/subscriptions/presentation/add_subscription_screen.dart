@@ -35,6 +35,9 @@ class AddSubscriptionScreen extends ConsumerStatefulWidget {
   final String? initialImagePath;
   final String? initialLogoAssetPath;
   final bool shouldParse;
+
+  /// Photos or scanned pages to read subscription details from.
+  final List<String> scanImagePaths;
   final bool isCustomSubscription;
 
   const AddSubscriptionScreen({
@@ -49,6 +52,7 @@ class AddSubscriptionScreen extends ConsumerStatefulWidget {
     this.initialImagePath,
     this.initialLogoAssetPath,
     this.shouldParse = false,
+    this.scanImagePaths = const [],
     this.isCustomSubscription = false,
   });
 
@@ -121,7 +125,8 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
 
     if (widget.subscription?.imagePath != null) {
       _imageFile = XFile(widget.subscription!.imagePath!);
-    } else if (widget.initialImagePath != null) {
+    } else if (widget.initialImagePath != null && !widget.shouldParse) {
+      // A scanned receipt or statement is read, not used as the icon.
       _imageFile = XFile(widget.initialImagePath!);
     }
 
@@ -176,77 +181,112 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
         _nextRenewalDate = widget.initialNextRenewalDate!;
       }
 
-      if (widget.shouldParse && widget.initialImagePath != null) {
+      if (widget.shouldParse && widget.scanImagePaths.isNotEmpty) {
         _isAnalyzing = true;
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          _analyzeImage(widget.initialImagePath!);
+          _analyzeImages(widget.scanImagePaths);
         });
       }
     }
   }
 
-  Future<void> _analyzeImage(String imagePath) async {
+  /// Reads subscription details from photos or scanned pages. A statement
+  /// or a list of subscriptions opens the review list; a single receipt or
+  /// plan screen fills in this form.
+  Future<void> _analyzeImages(List<String> paths) async {
     try {
-      final parser = ref.read(subscriptionParserServiceProvider);
-      final data = await parser.parseDocument(imagePath);
+      final result = await ref
+          .read(subscriptionParserServiceProvider)
+          .parseImages(
+            paths,
+            preferredCurrency: ref.read(currencyProvider).code,
+          );
+      if (!mounted) return;
+      setState(() => _isAnalyzing = false);
 
-      if (mounted) {
-        setState(() {
-          _isAnalyzing = false;
-
-          if (data.detectedSubscriptions != null &&
-              data.detectedSubscriptions!.isNotEmpty) {
-            context.push(
-              '/detected_subscriptions',
-              extra: StatementImportResult(
-                transactions: const [],
-                subscriptions: data.detectedSubscriptions!,
-                isDirectSubscriptionList: false,
-              ),
-            );
-            return;
-          }
-
-          if (data.amount != null) {
-            _amountController.text = data.amount!;
-          }
-          if (data.date != null) {
-            _nextRenewalDate = data.date!;
-          }
-          if (data.name != null) {
-            _nameController.text = data.name!;
-          }
-          if (data.iconCodePoint != null) {
-            _iconCodePoint = data.iconCodePoint!;
-          }
-          if (data.colorValue != null) {
-            _colorValue = data.colorValue!;
-          }
-          if (data.currency != null) {
-            _currency = data.currency!;
-          }
-          if (data.billingCycle != null) {
-            _billingCycle = data.billingCycle!;
-            // infer period/frequency from billing cycle for backward compatibility
-            if (_billingCycle == BillingCycle.weekly) {
-              _recurrencePeriod = 'Week';
-              _recurrenceFrequency = 1;
-            } else if (_billingCycle == BillingCycle.yearly) {
-              _recurrencePeriod = 'Year';
-              _recurrenceFrequency = 1;
-            } else {
-              _recurrencePeriod = 'Month';
-              _recurrenceFrequency = 1;
-            }
-          }
-        });
+      switch (result.kind) {
+        case PhotoImportKind.statement:
+        case PhotoImportKind.subscriptionList:
+          context.push(
+            '/detected_subscriptions',
+            extra: StatementImportResult(
+              transactions: const [],
+              subscriptions: result.subscriptions,
+              isDirectSubscriptionList:
+                  result.kind == PhotoImportKind.subscriptionList,
+              currencyMarkers: result.currencyMarkers,
+            ),
+          );
+          return;
+        case PhotoImportKind.statementWithoutMatches:
+          await showIosMessageDialog(
+            context,
+            title: 'No subscriptions found',
+            message:
+                'Read ${result.transactionsRead} transactions, but none repeat on a regular schedule or come from a known subscription service. Photograph two or more months of the statement, or fill in the details below.',
+          );
+          return;
+        case PhotoImportKind.nothing:
+          await showIosMessageDialog(
+            context,
+            title: 'No details found',
+            message:
+                'No subscription details could be read from this photo. Try a sharper, well-lit photo of the receipt or plan screen, or fill in the details below.',
+          );
+          return;
+        case PhotoImportKind.single:
+          break;
       }
-    } catch (e) {
-      debugPrint('Analysis failed: $e');
+
+      final details = result.details;
+      setState(() {
+        if (details.name != null) _nameController.text = details.name!;
+        if (details.amount != null) {
+          final amount = details.amount!;
+          _amountController.text = amount == amount.roundToDouble()
+              ? amount.toStringAsFixed(0)
+              : amount.toStringAsFixed(2);
+        }
+        if (details.currencyCode != null) _currency = details.currencyCode!;
+        if (details.nextRenewal != null) _nextRenewalDate = details.nextRenewal!;
+        if (details.service != null) {
+          _iconCodePoint = details.service!.iconCodePoint;
+          _colorValue = details.service!.colorValue;
+          _logoAssetPath = details.service!.logoAssetPath ?? _logoAssetPath;
+        }
+        if (details.isFreeTrial) _isFreeTrial = true;
+        final cycle = details.cycle;
+        if (cycle != null) {
+          _billingCycle = cycle.cycle;
+          _recurrencePeriod = switch (cycle.cycle) {
+            BillingCycle.weekly => 'Week',
+            BillingCycle.monthly => 'Month',
+            BillingCycle.yearly => 'Year',
+          };
+          _recurrenceFrequency = cycle.multiplier;
+        }
+      });
+      final missing = [
+        if (details.name == null) 'name',
+        if (details.amount == null) 'amount',
+        if (details.nextRenewal == null) 'renewal date',
+      ];
+      if (missing.isNotEmpty && mounted) {
+        await showAppFeedback(
+          context,
+          'Couldn\u2019t read the ${missing.join(' or ')} from the photo. Please check the form.',
+          title: 'Check the details',
+        );
+      }
+    } catch (error) {
+      debugPrint('Photo analysis failed: $error');
       if (mounted) {
-        setState(() {
-          _isAnalyzing = false;
-        });
+        setState(() => _isAnalyzing = false);
+        await showIosMessageDialog(
+          context,
+          title: 'Unable to read photo',
+          message: 'The photo could not be read. Try again or fill in the details below.',
+        );
       }
     }
   }
@@ -805,8 +845,9 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
   }
 
   Future<void> _saveSubscription() async {
-    if (widget.isCustomSubscription && !await PremiumAccess.require(context))
+    if (widget.isCustomSubscription && !await PremiumAccess.require(context)) {
       return;
+    }
     if (!_formKey.currentState!.validate()) {
       await showIosMessageDialog(
         context,
@@ -1236,7 +1277,7 @@ class _AddSubscriptionScreenState extends ConsumerState<AddSubscriptionScreen> {
                       child: Switch(
                         value: _isFreeTrial,
                         onChanged: (val) => setState(() => _isFreeTrial = val),
-                        activeColor: Colors.white,
+                        activeThumbColor: Colors.white,
                         activeTrackColor: Colors.deepPurple,
                       ),
                     ),
