@@ -46,9 +46,9 @@
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>Take subscription photos and scan documents for subscription details.</string>
+	<string>Scan receipts, bills and statement pages to read subscription details, and take photos for subscription icons. Scans are read on your device.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>This app needs photo library access to pick images for subscription icons.</string>
+	<string>Choose receipts, bills and subscription screenshots to read subscription details, and pick images for subscription icons. Photos are read on your device.</string>
 	<key>NSUserNotificationUsageDescription</key>
 	<string>Receive reminders about upcoming renewal dates and periodically review your subscriptions.</string>
 	<key>NSUbiquitousContainers</key>

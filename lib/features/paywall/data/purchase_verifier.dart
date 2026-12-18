@@ -87,8 +87,19 @@ class PurchaseVerifier {
 }
 
 /// Cache each product separately so an expired restored plan cannot erase a
-/// different active plan. Offline access is bounded by expiry and freshness.
+/// different active plan.
+///
+/// A verified entitlement stays valid without a network check until its
+/// store expiry, plus a short grace period for renewals that happen while
+/// the device is offline or the verification service is unreachable. A
+/// verified lifetime purchase stays valid. Every successful check replaces
+/// the record, so refunds, cancellations and expiries take effect the next
+/// time the app reaches the service.
 abstract final class EntitlementCache {
+  /// How long a renewing plan stays usable past its verified expiry when it
+  /// could not be checked again.
+  static const renewalGrace = Duration(days: 3);
+
   static Map<String, dynamic> update(
     Map<String, dynamic> previous,
     String productId,
@@ -118,11 +129,14 @@ abstract final class EntitlementCache {
         final row = Map<String, dynamic>.from(entry.value);
         final verified = DateTime.tryParse(row['verifiedAt']?.toString() ?? '');
         final entitlement = PremiumEntitlement.parse(row, products);
-        if (verified != null &&
-            !verified.isAfter(now) &&
-            now.difference(verified) < const Duration(hours: 24) &&
-            entitlement?.productId == entry.key &&
-            entitlement!.activeAt(now)) {
+        // A clock set before the last verification never grants access.
+        if (verified == null ||
+            verified.isAfter(now) ||
+            entitlement?.productId != entry.key) {
+          continue;
+        }
+        final expiry = entitlement!.expiresAt;
+        if (expiry == null || now.isBefore(expiry.add(renewalGrace))) {
           return true;
         }
       } catch (_) {

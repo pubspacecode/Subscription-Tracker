@@ -59,11 +59,11 @@ class PremiumService extends ChangeNotifier {
   bool get isPremium =>
       DevMode.enabled ||
       purchasesConfigured &&
-      EntitlementCache.active(
-        _readMap(_entitlementKey),
-        PremiumProducts.ids,
-        DateTime.now(),
-      );
+          EntitlementCache.active(
+            _readMap(_entitlementKey),
+            PremiumProducts.ids,
+            DateTime.now(),
+          );
 
   List<ProductDetails> get products => PremiumProducts.ids
       .map((id) => _products[id])
@@ -183,7 +183,7 @@ class PremiumService extends ChangeNotifier {
       }
     } catch (_) {
       _message =
-          'Could not refresh subscription status. Connect to the internet to check access; offline access lasts up to 24 hours after verification.';
+          'Could not check your subscription status right now. Premium stays available until your current period ends; connect to the internet to refresh it.';
     }
     notifyListeners();
   }

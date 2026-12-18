@@ -126,7 +126,7 @@ gcloud run deploy subscription-verifier \
 
 Use your actual values. The Cloud Build/Cloud Run/Artifact Registry APIs and appropriate build/deployment permissions may need enabling; follow the Cloud Console prompts for your account. Sandbox/TestFlight and license-tester transactions must be enabled during testing/review. Production transactions are still checked against their production store environment.
 
-The service verifies on demand; it does not implement webhook receivers. **Do not point Apple server notifications or Google RTDN at `/verify`.** Those optional asynchronous integrations require their own handlers if added later. This app refreshes status on resume and bounds offline access to 24 hours after verification, never past the verified expiry.
+The service verifies on demand; it does not implement webhook receivers. **Do not point Apple server notifications or Google RTDN at `/verify`.** Those optional asynchronous integrations require their own handlers if added later. This app refreshes status on resume. Offline, or when the service is unreachable, a verified plan stays active until its verified expiry plus a 3-day renewal grace; a verified lifetime purchase stays active. A successful check that reports a refund, cancellation or expiry removes access immediately.
 
 ## 8. Build the actual submission versions
 

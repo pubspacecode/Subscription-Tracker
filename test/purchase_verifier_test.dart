@@ -15,13 +15,6 @@ void main() {
     );
     cache = EntitlementCache.update(cache, 'monthly', null, now);
     expect(EntitlementCache.active(cache, {'yearly', 'monthly'}, now), true);
-    expect(
-      EntitlementCache.active(cache, {
-        'yearly',
-        'monthly',
-      }, now.add(const Duration(hours: 24))),
-      false,
-    );
     cache = EntitlementCache.update(cache, 'yearly', null, now);
     expect(EntitlementCache.active(cache, {'yearly', 'monthly'}, now), false);
   });
@@ -50,14 +43,64 @@ void main() {
     final now = DateTime.utc(2026, 10, 27);
     final cache = EntitlementCache.update({}, lifetimeId, entitlement, now);
     expect(EntitlementCache.active(cache, products, now), isTrue);
+    // A lifetime purchase stays unlocked however long the device is offline.
     expect(
       EntitlementCache.active(
         cache,
         products,
-        now.add(const Duration(hours: 24)),
+        now.add(const Duration(days: 400)),
       ),
+      isTrue,
+    );
+  });
+
+  test('a verified plan stays active offline until its period ends', () {
+    final verifiedAt = DateTime.utc(2026, 12, 1);
+    final cache = EntitlementCache.update(
+      {},
+      'monthly',
+      PremiumEntitlement('monthly', DateTime.utc(2027, 1, 1)),
+      verifiedAt,
+    );
+    // Ten days without reaching the verification service.
+    expect(
+      EntitlementCache.active(cache, products, DateTime.utc(2026, 12, 11)),
+      isTrue,
+    );
+    // A renewal that could not be checked gets a short grace period.
+    expect(
+      EntitlementCache.active(cache, products, DateTime.utc(2027, 1, 3)),
+      isTrue,
+    );
+    expect(
+      EntitlementCache.active(cache, products, DateTime.utc(2027, 1, 4)),
       isFalse,
     );
+  });
+
+  test('a clock set before the last verification grants nothing', () {
+    final cache = EntitlementCache.update(
+      {},
+      'monthly',
+      PremiumEntitlement('monthly', DateTime.utc(2027, 1, 1)),
+      DateTime.utc(2026, 12, 1),
+    );
+    expect(
+      EntitlementCache.active(cache, products, DateTime.utc(2026, 11, 1)),
+      isFalse,
+    );
+  });
+
+  test('a confirmed cancellation or refund removes access at once', () {
+    final now = DateTime.utc(2026, 12, 10);
+    var cache = EntitlementCache.update(
+      {},
+      'monthly',
+      PremiumEntitlement('monthly', DateTime.utc(2027, 1, 1)),
+      DateTime.utc(2026, 12, 1),
+    );
+    cache = EntitlementCache.update(cache, 'monthly', null, now);
+    expect(EntitlementCache.active(cache, products, now), isFalse);
   });
   test('lifetime transactions revoked by Apple do not grant access', () {
     expect(
