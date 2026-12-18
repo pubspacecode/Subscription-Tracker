@@ -76,7 +76,7 @@ The project explicitly compiles/targets Android API 36 and currently packages Pl
 4. Copy that service account's email address.
 5. In Play Console, open **Users and permissions → Invite new users**. Invite that email and restrict access to this app where supported. Grant the billing API permissions documented by Google: viewing financial/order/cancellation data and managing orders/subscriptions.
 6. If hosting on Cloud Run, use this service account as the service's runtime identity. The code uses Application Default Credentials; a downloadable Google JSON key is not required on Cloud Run.
-7. If using another host, supply its supported Google service-account credentials through a protected server-side credential mount and set `GOOGLE_APPLICATION_CREDENTIALS` to that file. Never bundle it with the Flutter app.
+7. On Vercel, paste the whole service account key file into the `GOOGLE_SERVICE_ACCOUNT_JSON` environment variable (see `server/VERCEL_DEPLOY.md`). If using another host, supply its supported Google service-account credentials through a protected server-side credential mount and set `GOOGLE_APPLICATION_CREDENTIALS` to that file. Never bundle it with the Flutter app.
 
 Google no longer requires linking a Play developer account to a Cloud project through the older API-access linking flow. Follow the current service-account instructions: [Google Play API setup](https://developers.google.com/android-publisher/getting_started/).
 

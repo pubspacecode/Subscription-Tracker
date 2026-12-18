@@ -1,3 +1,4 @@
+import 'package:intl/intl.dart';
 import '../scheduling/recurrence.dart';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
@@ -185,6 +186,18 @@ class NotificationService {
     }
   }
 
+  /// The renewal reminder text, with the amount in its currency's own
+  /// format (no decimals for yen or won).
+  static String renewalMessage(Subscription s) {
+    String amount;
+    try {
+      amount = NumberFormat.simpleCurrency(name: s.currency).format(s.amount);
+    } catch (_) {
+      amount = '${s.currency} ${s.amount.toStringAsFixed(2)}';
+    }
+    return 'Your ${s.name} subscription renews soon for $amount.';
+  }
+
   Future<void> rescheduleAll(List<Subscription> subscriptions) {
     final copy = subscriptions
         .map((s) => Subscription.fromJson(s.toJson()))
@@ -227,7 +240,7 @@ class NotificationService {
             ? 'Upcoming Renewal: ${s.name}'
             : 'Using ${s.name}?',
         body: event.kind == ReminderKind.renewal
-            ? 'Your ${s.name} subscription renews soon for ${s.currency} ${s.amount.toStringAsFixed(2)}.'
+            ? renewalMessage(s)
             : 'Review whether you are getting value from ${s.name}.',
         scheduledDate: event.at,
         notificationDetails: _details,

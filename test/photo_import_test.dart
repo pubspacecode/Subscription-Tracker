@@ -224,4 +224,105 @@ void main() {
     ]);
     expect(result.details.amount, isNull);
   });
+
+  group('edge cases', () {
+    test('the status-bar clock, order and phone numbers are not prices', () {
+      final details = analyzer().analyze([
+        page([
+          ['9:41', '87%'],
+          ['Order #4417820931'],
+          ['Call 1-800-275-2273'],
+          ['Paramount+'],
+          ['Essential plan'],
+          ['\$7.99/month'],
+        ]),
+      ]).details;
+      expect(details.amount, 7.99);
+      expect(details.name, 'Paramount+');
+    });
+
+    test('a discount percentage and the was-price are skipped', () {
+      final details = analyzer().analyze([
+        page([
+          ['Duolingo Super'],
+          ['Save 40%'],
+          ['Was \$119.99'],
+          ['\$71.99/year'],
+        ]),
+      ]).details;
+      expect(details.amount, 71.99);
+      expect(details.cycle?.cycle, BillingCycle.yearly);
+    });
+
+    test('ambiguous numeric dates follow the user\'s currency region', () {
+      final us = analyzer().analyze([
+        page([
+          ['Spotify'],
+          ['Next payment 02/03/2027'],
+          ['\$11.99/month'],
+        ]),
+      ]).details;
+      expect(us.nextRenewal, DateTime(2027, 2, 3));
+
+      final uk = analyzer(currency: 'GBP').analyze([
+        page([
+          ['Spotify'],
+          ['Next payment 02/03/2027'],
+          ['£11.99/month'],
+        ]),
+      ]).details;
+      expect(uk.nextRenewal, DateTime(2027, 3, 2));
+    });
+
+    test('a price without a name still fills the amount', () {
+      final details = analyzer().analyze([
+        page([
+          ['\$4.99'],
+        ]),
+      ]).details;
+      expect(details.amount, 4.99);
+      expect(details.name, isNull);
+    });
+
+    test('an empty photo is reported as nothing', () {
+      final result = analyzer().analyze([const OcrPage(lines: [])]);
+      expect(result.kind, PhotoImportKind.nothing);
+    });
+
+    test('a renewal far in the past is moved to the next future date', () {
+      final details = analyzer().analyze([
+        page([
+          ['iCloud+'],
+          ['Paid on 15 Mar 2024'],
+          ['Total', '\$2.99/month'],
+        ]),
+      ]).details;
+      expect(details.nextRenewal, DateTime(2027, 1, 15));
+    });
+
+    test('several pages are read together as one statement', () {
+      final result = analyzer().analyze([
+        page([
+          ['05/01/2026', 'NETFLIX.COM', '15.49'],
+          ['09/01/2026', 'COFFEE HOUSE', '4.20'],
+        ]),
+        page([
+          ['05/02/2026', 'NETFLIX.COM', '15.49'],
+          ['05/03/2026', 'NETFLIX.COM', '15.49'],
+        ]),
+      ]);
+      expect(result.kind, PhotoImportKind.statement);
+      expect(result.subscriptions.single.name, 'Netflix');
+    });
+
+    test('an upside-down-ordered OCR result still rebuilds rows', () {
+      final shuffled = page([
+        ['Netflix'],
+        ['\$15.49/month'],
+      ]).lines.reversed.toList();
+      final details = analyzer().analyze([OcrPage(lines: shuffled)]).details;
+      expect(details.amount, 15.49);
+      expect(details.name, 'Netflix');
+    });
+  });
 }

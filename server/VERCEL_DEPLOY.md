@@ -14,7 +14,7 @@ Keep the detected Node.js runtime and deploy once to create the project. The
 ## 2. Add production environment variables
 
 In **Project → Settings → Environment Variables**, add these to the Production
-environment (mark the private key as a Secret):
+environment (mark both private keys as Secrets):
 
 | Name | Value |
 | --- | --- |
@@ -23,6 +23,8 @@ environment (mark the private key as a Secret):
 | `APPLE_ISSUER_ID` | Issuer ID shown in Users and Access → Integrations → In-App Purchase |
 | `APPLE_PRIVATE_KEY` | Entire contents of the downloaded `.p8` file, kept server-side |
 | `ALLOW_APPLE_SANDBOX` | `true` for TestFlight and App Review verification |
+| `GOOGLE_SERVICE_ACCOUNT_JSON` | Entire contents of the Google Play service account key (`.json`) with Android Publisher access. Required for Android purchases |
+| `ALLOW_GOOGLE_TEST_PURCHASES` | `true` while testing with Play license testers; remove before public release if you do not want test purchases accepted |
 
 Do not name the private key `NEXT_PUBLIC_*`, put it in website JavaScript, or
 commit it to the repository. Vercel encrypts environment-variable values at

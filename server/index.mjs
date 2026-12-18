@@ -8,8 +8,20 @@ import {products,bundleId,lifetimeProductId,appleLifetimeEntitlement,appleEntitl
 
 const root=path.dirname(fileURLToPath(import.meta.url));
 let android;
+export function googleAuthOptions(env=process.env) {
+ // Hosts without a credentials file (such as Vercel) pass the service
+ // account key JSON in GOOGLE_SERVICE_ACCOUNT_JSON.
+ const options={scopes:['https://www.googleapis.com/auth/androidpublisher']};
+ const json=env.GOOGLE_SERVICE_ACCOUNT_JSON;
+ if(json) {
+  const credentials=JSON.parse(json);
+  if(!credentials.client_email || !credentials.private_key) throw new Error('Google service account key is incomplete');
+  options.credentials={...credentials,private_key:credentials.private_key.replace(/\\n/g,'\n')};
+ }
+ return options;
+}
 function googleClient() {
- android ??= google.androidpublisher({version:'v3',auth:new google.auth.GoogleAuth({scopes:['https://www.googleapis.com/auth/androidpublisher']})});
+ android ??= google.androidpublisher({version:'v3',auth:new google.auth.GoogleAuth(googleAuthOptions())});
  return android;
 }
 function appleClients(environment) {

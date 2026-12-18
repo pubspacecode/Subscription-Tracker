@@ -24,20 +24,44 @@ enum PremiumStoreStatus { loading, ready, unavailable, error }
 class PremiumService extends ChangeNotifier {
   static const freeActiveSubscriptionLimit = 3;
 
-  PremiumService._();
+  PremiumService._({
+    InAppPurchase? store,
+    PurchaseVerifier? verifier,
+    DateTime Function()? clock,
+  }) : _storeOverride = store,
+       _verifier = verifier ?? PurchaseVerifier(),
+       _clock = clock ?? DateTime.now;
+
+  /// A separate instance with a fake store, verifier and clock, for tests.
+  @visibleForTesting
+  factory PremiumService.forTesting({
+    required InAppPurchase store,
+    required PurchaseVerifier verifier,
+    DateTime Function()? clock,
+  }) => PremiumService._(store: store, verifier: verifier, clock: clock);
+
   static final PremiumService instance = PremiumService._();
   factory PremiumService() => instance;
 
   static const _entitlementKey = 'verified_premium_entitlement';
   static const evidenceKey = 'premium_purchase_evidence';
-  final _verifier = PurchaseVerifier();
+  final PurchaseVerifier _verifier;
+  final InAppPurchase? _storeOverride;
+  final DateTime Function() _clock;
   bool _busy = false;
+  bool _pending = false;
+  int _verifying = 0;
   String? _message;
   bool get busy => _busy;
+
+  /// A purchase is waiting for approval or payment (for example Ask to Buy).
+  /// It does not block other actions; access unlocks when the store reports
+  /// the purchase as complete.
+  bool get pending => _pending;
   String? get message => _message;
   bool get purchasesConfigured => _verifier.configured;
 
-  InAppPurchase get _store => InAppPurchase.instance;
+  InAppPurchase get _store => _storeOverride ?? InAppPurchase.instance;
   final Map<String, ProductDetails> _products = {};
   StreamSubscription<List<PurchaseDetails>>? _purchaseSubscription;
   PremiumStoreStatus _status = PremiumStoreStatus.loading;
@@ -62,7 +86,7 @@ class PremiumService extends ChangeNotifier {
           EntitlementCache.active(
             _readMap(_entitlementKey),
             PremiumProducts.ids,
-            DateTime.now(),
+            _clock(),
           );
 
   List<ProductDetails> get products => PremiumProducts.ids
@@ -84,6 +108,26 @@ class PremiumService extends ChangeNotifier {
     );
     await refreshProducts();
     await reconcile();
+    await _resyncAndroidPurchases();
+  }
+
+  /// Google refunds a purchase that is not acknowledged within three days.
+  /// A purchase whose check failed (for example while the verification
+  /// service was down) is left unacknowledged, so ask Google Play to report
+  /// owned purchases again at launch; they are verified and acknowledged
+  /// through the purchase stream. Play does this silently; the App Store
+  /// redelivers unfinished transactions by itself, and its restore can ask
+  /// for a sign-in, so it is not used there.
+  Future<void> _resyncAndroidPurchases() async {
+    if (defaultTargetPlatform != TargetPlatform.android ||
+        !purchasesConfigured) {
+      return;
+    }
+    try {
+      await _store.restorePurchases().timeout(const Duration(seconds: 20));
+    } catch (_) {
+      // Retried at the next launch.
+    }
   }
 
   Future<void> refreshProducts() async {
@@ -162,6 +206,7 @@ class PremiumService extends ChangeNotifier {
     notifyListeners();
     try {
       await _store.restorePurchases().timeout(const Duration(seconds: 20));
+      await _settleVerifications();
       await reconcile();
       _message = isPremium
           ? 'Premium access restored.'
@@ -173,6 +218,21 @@ class PremiumService extends ChangeNotifier {
       notifyListeners();
     }
   }
+
+  /// Restored purchases arrive on the purchase stream after the restore call
+  /// returns. Give them a moment to arrive, then wait for their checks.
+  Future<void> _settleVerifications() async {
+    await Future<void>.delayed(restoreArrivalWindow);
+    var waited = Duration.zero;
+    const step = Duration(milliseconds: 50);
+    while (_verifying > 0 && waited < const Duration(seconds: 20)) {
+      await Future<void>.delayed(step);
+      waited += step;
+    }
+  }
+
+  @visibleForTesting
+  static Duration restoreArrivalWindow = const Duration(milliseconds: 1200);
 
   Future<void> reconcile() async {
     if (!purchasesConfigured) return;
@@ -195,7 +255,7 @@ class PremiumService extends ChangeNotifier {
       _readMap(_entitlementKey),
       productId,
       entitlement,
-      DateTime.now(),
+      _clock(),
     );
     await HiveService.settingsBox.put(_entitlementKey, jsonEncode(cache));
     final proofs = _readMap(evidenceKey)..[productId] = evidence;
@@ -206,10 +266,15 @@ class PremiumService extends ChangeNotifier {
     for (final purchase in purchases) {
       if (!PremiumProducts.ids.contains(purchase.productID)) continue;
       if (purchase.status == PurchaseStatus.pending) {
-        _busy = true;
+        _pending = true;
+        _busy = false;
+        _message =
+            'Your purchase is waiting for approval or payment. Premium unlocks as soon as the store confirms it.';
         notifyListeners();
         continue;
       }
+      _pending = false;
+      _verifying++;
       try {
         if (purchase.status == PurchaseStatus.purchased ||
             purchase.status == PurchaseStatus.restored) {
@@ -221,6 +286,8 @@ class PremiumService extends ChangeNotifier {
               : 'This purchase is no longer active.';
         } else if (purchase.status == PurchaseStatus.error) {
           _setError('The purchase could not be completed. Please try again.');
+        } else if (purchase.status == PurchaseStatus.canceled) {
+          _message = null;
         }
         if (purchase.pendingCompletePurchase) {
           await _store.completePurchase(purchase);
@@ -231,6 +298,7 @@ class PremiumService extends ChangeNotifier {
           'Could not verify your purchase. Restore Purchases to retry.',
         );
       } finally {
+        _verifying--;
         _busy = false;
         notifyListeners();
       }
