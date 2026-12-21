@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:in_app_purchase/in_app_purchase.dart';
 import 'package:subscription_tracker/core/database/hive_service.dart';
+import 'package:subscription_tracker/features/paywall/data/device_entitlements.dart';
 import 'package:subscription_tracker/features/paywall/data/premium_service.dart';
 import 'package:subscription_tracker/features/paywall/data/purchase_verifier.dart';
 
@@ -66,6 +67,27 @@ class FakeStore implements InAppPurchase {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+/// Stands in for Apple's on-device purchase records.
+class FakeDevice extends DeviceEntitlements {
+  List<DeviceEntitlement> Function() answer = () => [];
+  Future<void>? gate;
+  var syncs = 0;
+  var syncAccepted = true;
+
+  @override
+  Future<List<DeviceEntitlement>> read(Set<String> productIds) async {
+    final result = answer();
+    await gate;
+    return result;
+  }
+
+  @override
+  Future<bool> sync() async {
+    syncs++;
+    return syncAccepted;
+  }
+}
+
 PurchaseDetails purchase(
   String productId,
   PurchaseStatus status, {
@@ -115,8 +137,9 @@ void main() {
   };
 
   Future<void> settle() async {
+    // Verification saves to disk, so allow real time rather than ticks.
     for (var i = 0; i < 20; i++) {
-      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
     }
   }
 
@@ -370,9 +393,227 @@ void main() {
     expect(store.restores, 1);
   });
 
-  test('iPhone does not run a restore at launch', () async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-    await service().init();
-    expect(store.restores, 0);
+  group('iPhone checks purchases on the device', () {
+    late FakeDevice device;
+    late int serverCalls;
+
+    PremiumService phone() => PremiumService.forTesting(
+      store: store,
+      clock: () => now,
+      device: device,
+      verifier: PurchaseVerifier(
+        endpoint: 'https://verify.test/verify',
+        client: MockClient((_) async {
+          serverCalls++;
+          return http.Response('unavailable', 503);
+        }),
+      ),
+    );
+
+    DeviceEntitlement plan(
+      String id,
+      DeviceEntitlementState state, [
+      DateTime? expiry,
+    ]) => DeviceEntitlement(id, state, expiry);
+
+    final monthly = plan(
+      PremiumProducts.monthly,
+      DeviceEntitlementState.active,
+      DateTime.utc(2027, 1, 18),
+    );
+
+    setUp(() {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      PremiumService.deviceRetryDelay = Duration.zero;
+      device = FakeDevice();
+      serverCalls = 0;
+    });
+
+    test('a purchase unlocks without contacting any server', () async {
+      final premium = phone();
+      await premium.init();
+      expect(premium.isPremium, isFalse);
+
+      device.answer = () => [monthly];
+      store.updates.add([
+        purchase(PremiumProducts.monthly, PurchaseStatus.purchased),
+      ]);
+      await settle();
+
+      expect(premium.isPremium, isTrue);
+      expect(store.completed, [PremiumProducts.monthly]);
+      expect(serverCalls, 0);
+      expect(store.restores, 0);
+      expect(device.syncs, 0);
+    });
+
+    test('a purchase Apple has no signed record of stays locked', () async {
+      final premium = phone();
+      await premium.init();
+      store.updates.add([
+        purchase(PremiumProducts.monthly, PurchaseStatus.purchased),
+      ]);
+      await settle();
+      expect(premium.isPremium, isFalse);
+      expect(premium.error, contains('Restore Purchases'));
+      expect(store.completed, isEmpty);
+    });
+
+    test('a purchase that is listed a moment later still unlocks', () async {
+      final premium = phone();
+      await premium.init();
+      var reads = 0;
+      device.answer = () => ++reads < 3 ? [] : [monthly];
+      store.updates.add([
+        purchase(PremiumProducts.monthly, PurchaseStatus.purchased),
+      ]);
+      await settle();
+      expect(premium.isPremium, isTrue);
+    });
+
+    test(
+      'an old renewal redelivered after the plan ended is finished',
+      () async {
+        final premium = phone();
+        await premium.init();
+        device.answer = () => [
+          plan(
+            PremiumProducts.monthly,
+            DeviceEntitlementState.ended,
+            DateTime.utc(2026, 11, 1),
+          ),
+        ];
+        store.updates.add([
+          purchase(PremiumProducts.monthly, PurchaseStatus.purchased),
+        ]);
+        await settle();
+        expect(premium.isPremium, isFalse);
+        // Left unfinished it would block buying the plan again.
+        expect(store.completed, [PremiumProducts.monthly]);
+      },
+    );
+
+    test('lifetime stays unlocked and a refund removes it', () async {
+      device.answer = () => [
+        plan(PremiumProducts.lifetime, DeviceEntitlementState.active),
+      ];
+      final premium = phone();
+      await premium.init();
+      now = now.add(const Duration(days: 900));
+      expect(premium.isPremium, isTrue);
+
+      device.answer = () => [
+        plan(PremiumProducts.lifetime, DeviceEntitlementState.ended),
+      ];
+      await premium.reconcile();
+      expect(premium.isPremium, isFalse);
+    });
+
+    test('switching to yearly keeps Premium', () async {
+      device.answer = () => [monthly];
+      final premium = phone();
+      await premium.init();
+      device.answer = () => [
+        plan(PremiumProducts.monthly, DeviceEntitlementState.ended),
+        plan(
+          PremiumProducts.yearly,
+          DeviceEntitlementState.active,
+          DateTime.utc(2027, 12, 18),
+        ),
+      ];
+      await premium.reconcile();
+      expect(premium.isPremium, isTrue);
+    });
+
+    test(
+      'a renewal due while offline gets three days, a cancelled plan none',
+      () async {
+        now = DateTime.utc(2027, 1, 19);
+        device.answer = () => [
+          plan(
+            PremiumProducts.monthly,
+            DeviceEntitlementState.renewalDue,
+            DateTime.utc(2027, 1, 18),
+          ),
+        ];
+        final premium = phone();
+        await premium.init();
+        expect(premium.isPremium, isTrue);
+        now = DateTime.utc(2027, 1, 22);
+        await premium.reconcile();
+        expect(premium.isPremium, isFalse);
+
+        now = DateTime.utc(2027, 1, 19);
+        device.answer = () => [
+          plan(
+            PremiumProducts.monthly,
+            DeviceEntitlementState.ended,
+            DateTime.utc(2027, 1, 18),
+          ),
+        ];
+        await premium.reconcile();
+        expect(premium.isPremium, isFalse);
+      },
+    );
+
+    test('Apple billing grace keeps Premium past the paid date', () async {
+      now = DateTime.utc(2027, 1, 28);
+      device.answer = () => [monthly];
+      final premium = phone();
+      await premium.init();
+      expect(premium.isPremium, isTrue);
+    });
+
+    test('a failed reading keeps the last verified status', () async {
+      device.answer = () => [monthly];
+      final premium = phone();
+      await premium.init();
+      device.answer = () => throw StateError('unavailable');
+      await premium.reconcile();
+      expect(premium.isPremium, isTrue);
+    });
+
+    test('a slow older reading cannot undo a new purchase', () async {
+      final premium = phone();
+      await premium.init();
+      final slow = Completer<void>();
+      device.gate = slow.future;
+      final resume = premium.reconcile();
+      await settle();
+      device
+        ..gate = null
+        ..answer = () => [monthly];
+      store.updates.add([
+        purchase(PremiumProducts.monthly, PurchaseStatus.purchased),
+      ]);
+      await settle();
+      slow.complete();
+      await resume;
+      await settle();
+      expect(premium.isPremium, isTrue);
+    });
+
+    test('Restore syncs with Apple and reports the result', () async {
+      final premium = phone();
+      await premium.init();
+      await premium.restorePurchases();
+      expect(premium.message, 'No active verified purchase was found.');
+
+      device.answer = () => [monthly];
+      await premium.restorePurchases();
+      expect(device.syncs, 2);
+      expect(premium.isPremium, isTrue);
+      expect(premium.message, 'Premium access restored.');
+    });
+
+    test('cancelling the Restore sign-in shows nothing', () async {
+      final premium = phone();
+      await premium.init();
+      device.syncAccepted = false;
+      await premium.restorePurchases();
+      expect(premium.message, isNull);
+      expect(premium.error, isNull);
+      expect(premium.busy, isFalse);
+    });
   });
 }

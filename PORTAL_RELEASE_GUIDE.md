@@ -93,6 +93,8 @@ The server already includes Apple's public root certificates and uses Apple's of
 
 ## 7. Deploy the prepared service and public pages
 
+**iPhone-only launch: the purchase service is not needed.** The iOS app reads Apple's signed purchase records on the device (StoreKit 2) and never calls `/verify`, so skip section 6 and the Apple variables below. You still need the public privacy, terms and support pages. The service remains required for Android purchases.
+
 The implementation is in `server/`, with a Dockerfile and locked dependencies. It provides:
 
 | Route | Purpose |
@@ -130,7 +132,7 @@ The service verifies on demand; it does not implement webhook receivers. **Do no
 
 ## 8. Build the actual submission versions
 
-1. Set the live public verification URL, including `/verify`:
+1. For Android, set the live public verification URL, including `/verify` (the iOS build does not use it):
 
    ```bash
    export PURCHASE_VERIFICATION_URL='https://YOUR_SERVICE_HOST/verify'
@@ -152,12 +154,12 @@ The service verifies on demand; it does not implement webhook receivers. **Do no
 
 3. Android output is `build/app/outputs/bundle/release/app-release.aab`. iOS signed archive/export output is under `build/ios/archive/` and `build/ios/ipa/`. The iOS command needs your real distribution signing/provisioning.
 4. If a version/build number has already been uploaded to either store, increase the build number in `pubspec.yaml` before rebuilding. The current code uses build 2; it is not a claim that build 2 is unused in your accounts.
-5. The app derives its public privacy/terms links from the verification service host. Confirm the purchase button is enabled only when products load and the verification URL was included in the build.
+5. The public privacy/terms links are set in `lib/core/presentation/legal_screen.dart`. Confirm they open and that the purchase button is enabled once products load.
 6. Preserve the source revision, upload-key backup and exact artifacts for the submission. Do not change dependencies/source between final tests and the upload.
 
 ## 9. Finish App Store Connect privacy and listing fields
 
-1. Open **App Privacy** and complete answers using the SDK/data inventory in `RELEASE_READINESS_AUDIT.md` and the current implementation notes. Do not automatically select “no data collected”: ML Kit has diagnostic/installation telemetry, the verification service processes purchase evidence, and external services receive network metadata.
+1. Open **App Privacy** and complete answers using the SDK/data inventory in `RELEASE_READINESS_AUDIT.md` and the current implementation notes. Do not automatically select “no data collected”: ML Kit has diagnostic/installation telemetry and external services receive network metadata. The iOS app does not send purchases to your server.
 2. Review exact installed SDK disclosures, whether each data type is linked to a user, its purpose and retention. Do not claim advertising/tracking if you are not doing it. Do not add an ATT prompt just because an SDK uses network requests.
 3. Set the public privacy URL to `https://YOUR_SERVICE_HOST/privacy.html`, support URL to `/support.html`, and provide the Terms/EULA link `/terms.html` in the appropriate metadata. For iOS, include Apple's standard EULA link in the description if relying on that EULA.
 4. Complete the age-rating questionnaire, content-rights information, copyright and export-compliance/encryption questions truthfully. Confirm current territory/trader requirements.

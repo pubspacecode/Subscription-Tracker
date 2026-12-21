@@ -1,5 +1,6 @@
 import 'subscription_pricing.dart';
 import 'dart:convert';
+import 'device_entitlements.dart';
 import 'purchase_verifier.dart';
 import 'dart:async';
 
@@ -27,8 +28,10 @@ class PremiumService extends ChangeNotifier {
   PremiumService._({
     InAppPurchase? store,
     PurchaseVerifier? verifier,
+    DeviceEntitlements? device,
     DateTime Function()? clock,
   }) : _storeOverride = store,
+       _device = device ?? const DeviceEntitlements(),
        _verifier = verifier ?? PurchaseVerifier(),
        _clock = clock ?? DateTime.now;
 
@@ -37,8 +40,14 @@ class PremiumService extends ChangeNotifier {
   factory PremiumService.forTesting({
     required InAppPurchase store,
     required PurchaseVerifier verifier,
+    DeviceEntitlements? device,
     DateTime Function()? clock,
-  }) => PremiumService._(store: store, verifier: verifier, clock: clock);
+  }) => PremiumService._(
+    store: store,
+    verifier: verifier,
+    device: device,
+    clock: clock,
+  );
 
   static final PremiumService instance = PremiumService._();
   factory PremiumService() => instance;
@@ -46,6 +55,7 @@ class PremiumService extends ChangeNotifier {
   static const _entitlementKey = 'verified_premium_entitlement';
   static const evidenceKey = 'premium_purchase_evidence';
   final PurchaseVerifier _verifier;
+  final DeviceEntitlements _device;
   final InAppPurchase? _storeOverride;
   final DateTime Function() _clock;
   bool _busy = false;
@@ -59,7 +69,11 @@ class PremiumService extends ChangeNotifier {
   /// the purchase as complete.
   bool get pending => _pending;
   String? get message => _message;
-  bool get purchasesConfigured => _verifier.configured;
+
+  /// iPhone reads Apple's signed purchase records on the device and never
+  /// contacts the verification service. Android still verifies through it.
+  bool get _checksOnDevice => defaultTargetPlatform == TargetPlatform.iOS;
+  bool get purchasesConfigured => _checksOnDevice || _verifier.configured;
 
   InAppPurchase get _store => _storeOverride ?? InAppPurchase.instance;
   final Map<String, ProductDetails> _products = {};
@@ -205,9 +219,18 @@ class PremiumService extends ChangeNotifier {
     _error = null;
     notifyListeners();
     try {
-      await _store.restorePurchases().timeout(const Duration(seconds: 20));
-      await _settleVerifications();
-      await reconcile();
+      if (_checksOnDevice) {
+        // The App Store may ask the person to sign in, so allow plenty of time.
+        if (!await _device.sync().timeout(const Duration(minutes: 5))) {
+          _message = null;
+          return;
+        }
+        await _readDevice();
+      } else {
+        await _store.restorePurchases().timeout(const Duration(seconds: 20));
+        await _settleVerifications();
+        await reconcile();
+      }
       _message = isPremium
           ? 'Premium access restored.'
           : 'No active verified purchase was found.';
@@ -236,6 +259,15 @@ class PremiumService extends ChangeNotifier {
 
   Future<void> reconcile() async {
     if (!purchasesConfigured) return;
+    if (_checksOnDevice) {
+      try {
+        await _readDevice();
+      } catch (_) {
+        // Keep the last verified status; it is read again on the next resume.
+      }
+      notifyListeners();
+      return;
+    }
     final proofs = _readMap(evidenceKey);
     try {
       for (final proof in proofs.values) {
@@ -247,6 +279,48 @@ class PremiumService extends ChangeNotifier {
     }
     notifyListeners();
   }
+
+  Future<void> _deviceReads = Future.value();
+
+  /// Reads one at a time: an older, slower reading must never overwrite the
+  /// one that includes a purchase made in the meantime.
+  Future<List<DeviceEntitlement>> _readDevice() {
+    final reading = _deviceReads.then((_) => _readDeviceNow());
+    _deviceReads = reading.then((_) {}, onError: (_) {});
+    return reading;
+  }
+
+  Future<List<DeviceEntitlement>> _readDeviceNow() async {
+    final entitlements = await _device.read(PremiumProducts.ids);
+    await HiveService.settingsBox.put(
+      _entitlementKey,
+      jsonEncode(DeviceEntitlements.toCache(entitlements, _clock())),
+    );
+    return entitlements;
+  }
+
+  /// Confirms a purchase the store just reported against Apple's signed
+  /// records. A new purchase can take a moment to be listed, so look again
+  /// briefly. Throws when Apple has no verified record of it.
+  Future<void> _confirmOnDevice(String productId, {required bool isNew}) async {
+    for (var attempt = 0; ; attempt++) {
+      final found = (await _readDevice()).where(
+        (entitlement) => entitlement.productId == productId,
+      );
+      final active = found.any(
+        (entitlement) => entitlement.state == DeviceEntitlementState.active,
+      );
+      if (active || (!isNew && found.isNotEmpty)) return;
+      if (attempt == 4) {
+        if (found.isNotEmpty) return;
+        throw StateError('No verified purchase record.');
+      }
+      await Future<void>.delayed(deviceRetryDelay);
+    }
+  }
+
+  @visibleForTesting
+  static Duration deviceRetryDelay = const Duration(milliseconds: 500);
 
   Future<void> _verify(Map<String, dynamic> evidence) async {
     final entitlement = await _verifier.verify(evidence, PremiumProducts.ids);
@@ -278,7 +352,13 @@ class PremiumService extends ChangeNotifier {
       try {
         if (purchase.status == PurchaseStatus.purchased ||
             purchase.status == PurchaseStatus.restored) {
-          await _verify(PurchaseVerifier.evidence(purchase));
+          if (_checksOnDevice) {
+            // Only a purchase started here is new; the App Store also
+            // redelivers old renewals, which may already have ended.
+            await _confirmOnDevice(purchase.productID, isNew: _busy);
+          } else {
+            await _verify(PurchaseVerifier.evidence(purchase));
+          }
           _error = null;
           _status = PremiumStoreStatus.ready;
           _message = isPremium

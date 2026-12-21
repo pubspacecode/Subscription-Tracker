@@ -1,5 +1,6 @@
 import Flutter
 import PDFKit
+import StoreKit
 import UIKit
 import Vision
 import VisionKit
@@ -21,6 +22,13 @@ import flutter_local_notifications
   }
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    let purchases = FlutterMethodChannel(
+      name: "com.mb.pm.subscriptiontracker/store_entitlements",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    purchases.setMethodCallHandler { call, result in
+      StoreEntitlements.handle(call: call, result: result)
+    }
     let channel = FlutterMethodChannel(
       name: "com.mb.pm.subscriptiontracker/document_intelligence",
       binaryMessenger: engineBridge.applicationRegistrar.messenger()
@@ -337,5 +345,94 @@ final class DocumentScanner: NSObject, VNDocumentCameraViewControllerDelegate {
     var controller = scenes.flatMap(\.windows).first(where: \.isKeyWindow)?.rootViewController
     while let presented = controller?.presentedViewController { controller = presented }
     return controller
+  }
+}
+
+/// Reads Premium purchases on the device with StoreKit 2. Only transactions
+/// whose Apple signature iOS has verified are ever reported.
+enum StoreEntitlements {
+  static func handle(call: FlutterMethodCall, result: @escaping FlutterResult) {
+    switch call.method {
+    case "read":
+      guard
+        let arguments = call.arguments as? [String: Any],
+        let productIds = arguments["productIds"] as? [String]
+      else {
+        result(FlutterError(code: "invalid_arguments", message: "Product IDs are required.", details: nil))
+        return
+      }
+      Task {
+        let rows = await read(productIds: productIds)
+        await MainActor.run { result(rows) }
+      }
+    case "sync":
+      Task {
+        do {
+          try await AppStore.sync()
+          await MainActor.run { result(true) }
+        } catch StoreKitError.userCancelled {
+          await MainActor.run { result(false) }
+        } catch {
+          let message = error.localizedDescription
+          await MainActor.run {
+            result(FlutterError(code: "sync_failed", message: message, details: nil))
+          }
+        }
+      }
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  static func read(productIds: [String]) async -> [[String: Any]] {
+    var rows: [String: [String: Any]] = [:]
+    for await entitlement in Transaction.currentEntitlements {
+      guard
+        case .verified(let transaction) = entitlement,
+        productIds.contains(transaction.productID),
+        transaction.revocationDate == nil,
+        !transaction.isUpgraded
+      else { continue }
+      rows[transaction.productID] = row(transaction, state: "active")
+    }
+    for productId in productIds where rows[productId] == nil {
+      guard case .verified(let transaction)? = await Transaction.latest(for: productId) else {
+        continue
+      }
+      rows[productId] = row(
+        transaction,
+        state: await isRenewalDue(transaction) ? "renewalDue" : "ended"
+      )
+    }
+    return Array(rows.values)
+  }
+
+  /// True when a plan's period has passed but it is still set to renew.
+  private static func isRenewalDue(_ transaction: Transaction) async -> Bool {
+    guard
+      transaction.revocationDate == nil,
+      !transaction.isUpgraded,
+      let expiry = transaction.expirationDate,
+      expiry <= Date(),
+      let groupId = transaction.subscriptionGroupID,
+      let statuses = try? await Product.SubscriptionInfo.status(for: groupId)
+    else { return false }
+    return statuses.contains { status in
+      guard
+        case .verified(let renewal) = status.renewalInfo,
+        case .verified(let latest) = status.transaction,
+        latest.originalID == transaction.originalID
+      else { return false }
+      return status.state != .revoked && renewal.willAutoRenew
+        && renewal.autoRenewPreference == transaction.productID
+    }
+  }
+
+  private static func row(_ transaction: Transaction, state: String) -> [String: Any] {
+    var row: [String: Any] = ["productId": transaction.productID, "state": state]
+    if let expiry = transaction.expirationDate {
+      row["expiresAtMs"] = Int64(expiry.timeIntervalSince1970 * 1000)
+    }
+    return row
   }
 }

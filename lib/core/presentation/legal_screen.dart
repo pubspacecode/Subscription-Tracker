@@ -19,7 +19,7 @@ You may choose to import PDF/CSV statements or photos. Text extraction and recog
 
 On iOS, an optional backup sends your selected app data and images to your Apple iCloud Drive account. Local deletion does not remove existing cloud copies. Manage or delete those copies in iCloud Drive. Exporting a report shares its contents with the destination you choose.
 
-Apple or Google handles premium payments. Purchase evidence and subscription status may be sent to the configured verification service to check access. Store billing information remains governed by the store's policies.
+Apple or Google handles premium payments. On iPhone and iPad, Premium access is checked on your device using purchase records signed by Apple. On Android, purchase evidence is sent to our verification service to check access. Store billing information remains governed by the store's policies.
 
 Exchange-rate requests go to ExchangeRate-API. ML Kit may send device/app information, installation identifiers, diagnostic and usage information to Google. Recognition language models may require downloads. We do not use advertising SDKs or sell your subscription records.
 
